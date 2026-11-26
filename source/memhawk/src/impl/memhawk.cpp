@@ -374,7 +374,8 @@ void MemHawk::TrackingWorker()
         WorkerUpdateData();
         WorkerPrintData();
     }
-
+    WorkerUpdateData();
+    WorkerPrintData();
     LogInfo("Tracking worker finished");
 }
 
