@@ -1,0 +1,16 @@
+#include <cstdio>
+
+#include "itest_support.h"
+#include "workloads/selfcheck.h"
+
+int main(int argc, char* argv[])
+{
+    if (argc != 2)
+    {
+        std::fprintf(stderr, "usage: contract_selfcheck <case>\n");
+        return 2;
+    }
+
+    itest::Init("contract_selfcheck");
+    return itest::workload::RunSelfcheck(argv[1]);
+}

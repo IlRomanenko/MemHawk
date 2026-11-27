@@ -1,13 +1,24 @@
+#include "dl_iter_phdr.h"
+
+#include "itest_support.h"
+
+#include "neighbours.h"
+
 #include <sys/cdefs.h>
 
+#include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <link.h>
 #include <string>
 #include <thread>
 #include <vector>
 
-static int callback(struct dl_phdr_info* hdr, size_t, void* data)
+namespace itest::workload
+{
+namespace
+{
+
+int callback(struct dl_phdr_info* hdr, size_t, void* data)
 {
     auto names = reinterpret_cast<std::vector<std::string>*>(data);
     names->push_back(std::string{hdr->dlpi_name});
@@ -24,8 +35,12 @@ void worker()
     }
 }
 
-int main()
+} // namespace
+
+int RunDlIterPhdr()
 {
+    neighbours::Allocate();
+
     constexpr const auto ThreadsCount = 8;
     std::vector<std::thread> threads;
 
@@ -44,5 +59,10 @@ int main()
         }
     }
     printf("after join\n");
+
+    neighbours::CheckAllAndFree();
+
     return 0;
 }
+
+} // namespace itest::workload

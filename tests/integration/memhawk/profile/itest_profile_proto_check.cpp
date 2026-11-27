@@ -1,0 +1,174 @@
+#include "../../contract/itest_support.h"
+#include "proto/snapshot.pb.h"
+
+#include <array>
+#include <cinttypes>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <zstd.h>
+
+namespace
+{
+
+struct Summary
+{
+    int64_t bytes{};
+    int64_t active{};
+    int64_t overhead{};
+    uint64_t allocations{};
+    uint64_t allocatedBytes{};
+
+    bool operator==(const Summary&) const = default;
+};
+
+Summary ReadSummary(const memhawk::proto::AllocSummary& summary)
+{
+    return {summary.size(), summary.active(), summary.overhead(), summary.totalcount(), summary.totalbytes()};
+}
+
+template <typename T>
+void AddCounter(T& total, T value)
+{
+    ICHECK(!__builtin_add_overflow(total, value, &total), "a process total exceeds its counter range");
+}
+
+// The writer emits one ProcessInfo followed by snapshots. Each record has an
+// eight-byte big-endian length and one Zstandard-compressed protobuf message.
+bool ReadFrame(std::ifstream& input, google::protobuf::MessageLite& message)
+{
+    std::array<unsigned char, 8> prefix{};
+    input.read(reinterpret_cast<char*>(prefix.data()), static_cast<std::streamsize>(prefix.size()));
+    if (input.eof() && input.gcount() == 0)
+    {
+        return false;
+    }
+    ICHECK(input.good(), "truncated protobuf record length");
+
+    uint64_t frameSize = 0;
+    for (unsigned char byte : prefix)
+    {
+        frameSize = (frameSize << 8U) | byte;
+    }
+    constexpr uint64_t maxRecordSize = uint64_t{16} << 20U;
+    ICHECK(frameSize > 0, "empty compressed protobuf record");
+    ICHECK(frameSize <= maxRecordSize, "compressed protobuf record exceeds the test size bound");
+    std::vector<char> compressed(static_cast<size_t>(frameSize));
+    input.read(compressed.data(), static_cast<std::streamsize>(compressed.size()));
+    ICHECK(input.good(), "truncated compressed protobuf record");
+
+    const auto size = ZSTD_getFrameContentSize(compressed.data(), compressed.size());
+    ICHECK(size <= maxRecordSize, "invalid decompressed protobuf record size");
+    std::vector<char> decoded(static_cast<size_t>(size));
+    const size_t result = ZSTD_decompress(decoded.data(), decoded.size(), compressed.data(), compressed.size());
+    ICHECK(!ZSTD_isError(result), "invalid compressed protobuf record");
+    ICHECK(result == decoded.size(), "mismatched decompressed protobuf record size");
+    ICHECK(message.ParseFromArray(decoded.data(), static_cast<int>(decoded.size())), "cannot parse protobuf record");
+    return true;
+}
+
+using Traces = std::unordered_map<uint32_t, Summary>;
+
+Traces ReadProfile(const char* path)
+{
+    std::ifstream input(path, std::ios::binary);
+    ICHECK(input.is_open(), "cannot open the protobuf profile");
+    memhawk::proto::ProcessInfo process;
+    ICHECK(ReadFrame(input, process), "missing process header");
+    ICHECK(process.pid() != 0, "missing process ID in the profile header");
+
+    Traces traces;
+    memhawk::proto::Snapshot snapshot;
+    size_t frames = 0;
+    while (ReadFrame(input, snapshot))
+    {
+        ++frames;
+        ICHECK(snapshot.has_total(), "a protobuf snapshot is missing its process total");
+        std::unordered_set<uint32_t> changed;
+        for (const auto& entry : snapshot.changed())
+        {
+            ICHECK(entry.has_actual(), "a changed trace is missing its summary");
+            ICHECK(changed.insert(entry.traceid()).second, "a trace is repeated in one snapshot");
+            // A changed row is cumulative for its trace.
+            traces.insert_or_assign(entry.traceid(), ReadSummary(entry.actual()));
+        }
+
+        Summary total;
+        for (const auto& [id, trace] : traces)
+        {
+            AddCounter(total.bytes, trace.bytes);
+            AddCounter(total.active, trace.active);
+            AddCounter(total.overhead, trace.overhead);
+            AddCounter(total.allocations, trace.allocations);
+            AddCounter(total.allocatedBytes, trace.allocatedBytes);
+        }
+        ICHECK(total == ReadSummary(snapshot.total()), "the process total differs from the sum of the trace summaries");
+    }
+    ICHECK(frames >= 2, "missing final allocation snapshot");
+    return traces;
+}
+
+template <size_t N>
+void CheckTraces(const Traces& traces, const char* report, const std::array<Summary, N>& expected)
+{
+    std::istringstream ids(report);
+    std::string marker;
+    ICHECK(ids >> marker && marker == "PROFILE_RECORD", "missing workload trace report");
+    std::unordered_set<uint32_t> seen;
+    for (const Summary& want : expected)
+    {
+        uint32_t id = 0;
+        ICHECK(ids >> id, "too few trace IDs in the workload report");
+        ICHECK(id != 0, "the workload reported a zero trace ID");
+        ICHECK(seen.insert(id).second, "the workload reported a repeated trace ID");
+        const auto found = traces.find(id);
+        ICHECK(found != traces.end(), "a workload trace is missing from the profile");
+        const Summary& got = found->second;
+        if (got != want)
+        {
+            std::fprintf(stderr,
+                         "Trace %" PRIu32 " expected (live, active, overhead, count, bytes): "
+                         "%" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64 "\n",
+                         id, want.bytes, want.active, want.overhead, want.allocations, want.allocatedBytes);
+            itest::FailFormatted(__FILE__, __LINE__,
+                                 "trace %" PRIu32 " recorded %" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64,
+                                 id, got.bytes, got.active, got.overhead, got.allocations, got.allocatedBytes);
+        }
+    }
+    ICHECK(!(ids >> marker), "unexpected field in the workload trace report");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    itest::Init("itest_profile_proto_check");
+    ICHECK(argc == 4, "expected profile path, scenario and workload trace IDs");
+    const auto traces = ReadProfile(argv[1]);
+    const std::string_view scenario(argv[2]);
+    if (scenario == "handoff")
+    {
+        constexpr int64_t miB = int64_t{1} << 20U;
+        CheckTraces(traces, argv[3],
+                    std::array{
+                        Summary{miB, 1, 16, 1, miB},
+                        Summary{0, 0, 0, 1, 2 * miB},
+                        Summary{0, 0, 0, 1, 3 * miB},
+                        Summary{4 * miB, 1, 16, 1, 4 * miB},
+                    });
+    }
+    else
+    {
+        ICHECK(scenario == "batch", "unknown protobuf accounting scenario");
+        CheckTraces(traces, argv[3],
+                    std::array{Summary{8216, 2, 32, 4, 12572}, Summary{513, 1, 256, 1, 513}, Summary{0, 0, 0, 1, 217}});
+    }
+    return 0;
+}

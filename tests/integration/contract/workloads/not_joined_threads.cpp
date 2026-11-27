@@ -1,6 +1,19 @@
+#include "not_joined_threads.h"
+
+#include "itest_support.h"
+
+#include "neighbours.h"
+
+#include <cstddef>
+#include <cstdio>
 #include <list>
 #include <thread>
 #include <vector>
+
+namespace itest::workload
+{
+namespace
+{
 
 void worker()
 {
@@ -12,8 +25,12 @@ void worker()
     data.clear();
 }
 
-int main()
+} // namespace
+
+int RunNotJoinedThreads()
 {
+    neighbours::Allocate();
+
     constexpr const auto ThreadsCount = 8;
     printf("before threads creation\n");
     std::vector<std::thread> threads;
@@ -24,5 +41,10 @@ int main()
         threads.back().detach();
     }
     printf("main finishes\n");
+
+    neighbours::CheckAllAndFree();
+
     return 0;
 }
+
+} // namespace itest::workload
