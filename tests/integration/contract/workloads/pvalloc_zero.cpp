@@ -41,7 +41,10 @@ int RunPvallocZero()
     // its pvalloc blocks: page-aligned, by its usable size
     void* ptr = pvalloc(0);
     ICHECK(ptr != nullptr, "pvalloc returned nullptr");
-    Blocks().Track(ptr, malloc_usable_size(ptr), pageSize);
+    const auto usableSize = malloc_usable_size(ptr);
+    // The glibc compatibility target has a nonempty, page-aligned payload.
+    ICHECK(usableSize > 0, "pvalloc(0) returned a block with no usable bytes");
+    Blocks().Track(ptr, usableSize, pageSize);
 
     Blocks().CheckAll();
 

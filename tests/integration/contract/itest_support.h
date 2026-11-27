@@ -20,16 +20,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
+#include <sys/stat.h>
 
 namespace itest
 {
 
 inline char g_testName[64] = {};
-
-inline void Init(const char* testName)
-{
-    std::snprintf(g_testName, sizeof(g_testName), "%s", testName);
-}
 
 inline const char* TestName()
 {
@@ -56,6 +53,50 @@ template <typename... Args>
     char message[160];
     std::snprintf(message, sizeof(message), format, args...);
     Fail(message, file, line);
+}
+
+inline void Init(const char* testName)
+{
+    std::snprintf(g_testName, sizeof(g_testName), "%s", testName);
+    const char* expected = std::getenv("ITEST_EXPECT_ALLOCATOR");
+    if (expected == nullptr)
+    {
+        return;
+    }
+
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&std::malloc), &info) == 0 || info.dli_fname == nullptr)
+    {
+        Fail("could not identify the malloc provider", __FILE__, __LINE__);
+    }
+    const char* slash = std::strrchr(info.dli_fname, '/');
+    const char* basename = slash == nullptr ? info.dli_fname : slash + 1;
+    if (std::strcmp(expected, "libc") == 0 && std::strcmp(basename, "libc.so.6") == 0)
+    {
+        return;
+    }
+    struct stat expectedFile{};
+    struct stat actualFile{};
+    if (stat(expected, &expectedFile) == 0 && stat(info.dli_fname, &actualFile) == 0 &&
+        expectedFile.st_dev == actualFile.st_dev && expectedFile.st_ino == actualFile.st_ino)
+    {
+        return;
+    }
+    FailFormatted(__FILE__, __LINE__, "malloc provider mismatch: expected %s, got %s", expected, info.dli_fname);
+}
+
+// Heaptrack may clear LD_PRELOAD at startup. Self-exec workloads restore it
+// before forking so the fresh image still exercises the requested provider.
+inline void RestoreAllocatorForExec()
+{
+    const char* expected = std::getenv("ITEST_EXPECT_ALLOCATOR");
+    if (expected != nullptr && std::strcmp(expected, "libc") != 0)
+    {
+        if (setenv("LD_PRELOAD", expected, 1) != 0)
+        {
+            Fail("could not set LD_PRELOAD for the exec child", __FILE__, __LINE__);
+        }
+    }
 }
 
 } // namespace itest

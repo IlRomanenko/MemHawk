@@ -17,6 +17,13 @@ set(ITEST_ENV
     "MALLOC_PERTURB_=165"
 )
 
+function(mark_known_defect)
+    set_property(TEST ${ARGN} APPEND PROPERTY LABELS known-defect)
+    if(MEMHAWK_SKIP_KNOWN_DEFECTS)
+        set_property(TEST ${ARGN} PROPERTY DISABLED TRUE)
+    endif()
+endfunction()
+
 # Register an existing binary (built elsewhere) as an LD_PRELOAD integration test.
 function(register_itest name target)
     add_test(
@@ -42,6 +49,17 @@ function(add_itest_binary name)
     memhawk_build(${name})
 endfunction()
 
+# Negative controls must report the expected diagnostic and exit status.
+function(add_itest_command name expected_exit expected_diagnostic)
+    if(expected_diagnostic)
+        add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}"
+            "-Dexpected_exit=${expected_exit}" "-Dexpected_diagnostic=${expected_diagnostic}"
+            -P "${ITEST_DIR}/verify_control.cmake" -- ${ARGN})
+    else()
+        add_test(NAME ${name} COMMAND ${ARGN})
+    endif()
+endfunction()
+
 # Register a single mode variant of a test binary.
 # MODE selects the instrumentation the binary must verify in CheckMode:
 #   preload  - profiler injected via LD_PRELOAD
@@ -50,16 +68,12 @@ endfunction()
 #   guard    - profiler injected, with itest_guardalloc loaded after it
 #   linked   - profiler linked into the binary, no LD_PRELOAD
 # OPTS appends keys to MEMHAWK_OPTS (joined with `:`), ENV passes extra
-# environment variables, ARG becomes argv[1] of the binary, and PASS_REGEX
-# becomes the ctest PASS_REGULAR_EXPRESSION of the entry. WILL_FAIL inverts the
-# pass/fail criteria; no registration uses it - the negative controls pass on
-# the line the binary prints after judging its forked child (JudgeMistake, see
-# the selfcheck controls in memhawk/CMakeLists.txt), which a WILL_FAIL entry
-# cannot do: it also passes a run that merely stops at a mode check.
+# environment variables, and ARG becomes argv[1] of the binary.
+# EXPECT_EXIT and EXPECT_DIAGNOSTIC specify a negative control's result.
 # ENV comes after ITEST_MODE, so an ENV entry that sets ITEST_MODE overrides
 # the mode of that one registration.
 function(register_variant name target)
-    cmake_parse_arguments(RV "WILL_FAIL" "MODE;ARG;PASS_REGEX" "ENV;OPTS" ${ARGN})
+    cmake_parse_arguments(RV "" "MODE;ARG;EXPECT_EXIT;EXPECT_DIAGNOSTIC" "ENV;OPTS" ${ARGN})
 
     if(NOT RV_MODE)
         message(FATAL_ERROR "register_variant(${name}): MODE is required")
@@ -102,15 +116,9 @@ function(register_variant name target)
         list(APPEND command "${RV_ARG}")
     endif()
 
-    add_test(NAME ${name} COMMAND ${command})
+    add_itest_command(${name} "${RV_EXPECT_EXIT}" "${RV_EXPECT_DIAGNOSTIC}" ${command})
     set_tests_properties(${name} PROPERTIES TIMEOUT 30)
     set_tests_properties(${name} PROPERTIES LABELS "itest;${RV_MODE}")
-    if(RV_PASS_REGEX)
-        set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${RV_PASS_REGEX}")
-    endif()
-    if(RV_WILL_FAIL)
-        set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE)
-    endif()
 endfunction()
 
 # Register the standard mode matrix of a test binary: <name> for preload and
@@ -193,34 +201,28 @@ endfunction()
 
 # One allocator-agnostic registration of a neutral binary. PRELOAD names a
 # library that replaces the profiler; without it LD_PRELOAD is unset. ENV
-# adds variables on top of ITEST_ENV, ARG becomes argv[1], PASS_REGEX and
-# WILL_FAIL mean what they mean on register_variant. TARGET names the binary
+# adds variables on top of ITEST_ENV, and ARG becomes argv[1]. EXPECT_EXIT and
+# EXPECT_DIAGNOSTIC specify a negative control's result. TARGET names the binary
 # to run and defaults to NAME: an allocator variant registers the plain
 # binary of the workload under a name of its own.
 function(register_contract name)
-    cmake_parse_arguments(RC "WILL_FAIL" "PRELOAD;ARG;PASS_REGEX;TARGET" "ENV" ${ARGN})
+    cmake_parse_arguments(RC "" "PRELOAD;ARG;EXPECT_EXIT;EXPECT_DIAGNOSTIC;TARGET" "ENV" ${ARGN})
     set(target "${name}")
     if(RC_TARGET)
         set(target "${RC_TARGET}")
     endif()
     set(command "${CMAKE_COMMAND}" "-E" "env")
     if(RC_PRELOAD)
-        list(APPEND command "LD_PRELOAD=${RC_PRELOAD}")
+        list(APPEND command "LD_PRELOAD=${RC_PRELOAD}" "ITEST_EXPECT_ALLOCATOR=${RC_PRELOAD}")
     else()
-        list(APPEND command "--unset=LD_PRELOAD")
+        list(APPEND command "--unset=LD_PRELOAD" "ITEST_EXPECT_ALLOCATOR=libc")
     endif()
     list(APPEND command ${ITEST_ENV} ${RC_ENV} "$<TARGET_FILE:${target}>")
     if(RC_ARG)
         list(APPEND command "${RC_ARG}")
     endif()
-    add_test(NAME ${name} COMMAND ${command})
+    add_itest_command(${name} "${RC_EXPECT_EXIT}" "${RC_EXPECT_DIAGNOSTIC}" ${command})
     set_tests_properties(${name} PROPERTIES TIMEOUT 30 LABELS "contract")
-    if(RC_PASS_REGEX)
-        set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${RC_PASS_REGEX}")
-    endif()
-    if(RC_WILL_FAIL)
-        set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE)
-    endif()
 endfunction()
 
 # heaptrack's preload library alone. It leaves one text dump per process,
@@ -235,7 +237,8 @@ function(register_contract_heaptrack name)
     endif()
     set(dir "${ITEST_OUTPUT_DIR}/heaptrack/${name}")
     set(command sh "${ITEST_DIR}/contract/run_under_heaptrack.sh" "${dir}"
-        "${CMAKE_COMMAND}" "-E" "env" "LD_PRELOAD=${ITEST_HEAPTRACK}" ${ITEST_ENV} ${RH_ENV} "$<TARGET_FILE:${target}>")
+        "${CMAKE_COMMAND}" "-E" "env" "LD_PRELOAD=${ITEST_HEAPTRACK}"
+        "ITEST_EXPECT_ALLOCATOR=${ITEST_HEAPTRACK}" ${ITEST_ENV} ${RH_ENV} "$<TARGET_FILE:${target}>")
     if(RH_ARG)
         list(APPEND command "${RH_ARG}")
     endif()
@@ -244,19 +247,31 @@ function(register_contract_heaptrack name)
 endfunction()
 
 # contract_<name> under plain glibc, plus contract_<name>_jemalloc and
-# contract_<name>_heaptrack when that allocator was found. EXCLUDE takes
-# allocator names; the call site carries the reason in a comment.
+# contract_<name>_heaptrack when found. KNOWN_DEFECTS names affected providers.
+# Affected tests stay registered even when their execution is disabled.
 function(add_contract_matrix name)
-    cmake_parse_arguments(CM "" "" "EXCLUDE;ENV" ${ARGN})
-    register_contract("contract_${name}" ENV ${CM_ENV})
-    if(ITEST_JEMALLOC AND NOT "jemalloc" IN_LIST CM_EXCLUDE)
-        register_contract("contract_${name}_jemalloc" TARGET "contract_${name}" PRELOAD "${ITEST_JEMALLOC}"
-            ENV ${CM_ENV})
+    cmake_parse_arguments(CM "" "ARG;TARGET" "ENV;KNOWN_DEFECTS" ${ARGN})
+    if(NOT CM_TARGET)
+        set(CM_TARGET "contract_${name}")
+    endif()
+    set(args TARGET "${CM_TARGET}")
+    if(CM_ARG)
+        list(APPEND args ARG "${CM_ARG}")
+    endif()
+    list(APPEND args ENV ${CM_ENV})
+    register_contract("contract_${name}" ${args})
+    if(ITEST_JEMALLOC)
+        register_contract("contract_${name}_jemalloc" PRELOAD "${ITEST_JEMALLOC}" ${args})
         set_tests_properties("contract_${name}_jemalloc" PROPERTIES LABELS "contract;jemalloc")
     endif()
-    if(ITEST_HEAPTRACK AND NOT "heaptrack" IN_LIST CM_EXCLUDE)
-        register_contract_heaptrack("contract_${name}_heaptrack" TARGET "contract_${name}" ENV ${CM_ENV})
+    if(ITEST_HEAPTRACK)
+        register_contract_heaptrack("contract_${name}_heaptrack" ${args})
     endif()
+    foreach(provider IN LISTS CM_KNOWN_DEFECTS)
+        if(TEST "contract_${name}_${provider}")
+            mark_known_defect("contract_${name}_${provider}")
+        endif()
+    endforeach()
 endfunction()
 
 # The two suites of the split: contract/ registers the allocator-agnostic

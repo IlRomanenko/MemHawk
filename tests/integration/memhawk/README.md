@@ -12,9 +12,8 @@ What a workload asserts about the allocation contract is described in `contract/
 ctest --test-dir out/build/ReleaseWithTests -R "^itest_" --output-on-failure
 ```
 
-47 entries cover the shared workloads, glibc symbol binding, the pre-init path, the linked binary, the recorded profiles, and the controls.
-The suite is growing while a second writer adds profiler-specific tests to it; every count in these three READMEs is of 2026-11-26.
-Every registration carries `TIMEOUT 30` and the label `itest`; the matrix registrations also carry their mode label (`preload`, `guard`, `excluded`, `linked`), and so do the three recorded-profile registrations, which are no matrix registrations but run the plain preload mode; the seven preload-only registrations carried over from the old layout carry no mode label.
+The entries cover shared workloads, glibc symbol binding, the pre-init path, the linked binary, recorded profiles, and test controls.
+Every registration carries `TIMEOUT 30` and `itest`. The mode labels identify the active instrumentation where present. Cases labelled `known-defect` run locally by default and show as disabled when `MEMHAWK_SKIP_KNOWN_DEFECTS` is on.
 
 One workload's every registration:
 
@@ -193,12 +192,12 @@ Four of this suite's binaries run workloads that have no shared body — the pre
 ## Controls
 
 Nine registrations exist to prove the judges, the mode guard and the provider check, not the profiler: each one commits a mistake, or checks that an instrument is switched on, and passes only when the suite notices.
-Eight of the nine end in a failure the suite wants to see — a `FAIL` line, a fault, an abort — and each of them passes on exactly one line of its own and in no other way: four on the `FAIL ...` line the check itself prints, four on the `judge: ...` line the binary prints after it has judged its forked child's death; both kinds are `PASS_REGULAR_EXPRESSION`.
+Eight of the nine exercise intentional failures. Four require the check's `FAIL ...` line and exit 1. Four require the fork judge's `judge: ...` line and exit 0 after the child fails in the expected way.
 The ninth passes with exit status 0 while its instrument works.
 A red control is therefore not a finding about the profiler: it is a broken judge, or a profiler that let the mistake through.
 
 - `itest_selfcheck_pattern` (`preload`) — flips one byte of a tracked block.
-  It passes only when the ledger prints its own `FAIL itest_selfcheck: pattern` line, which ctest requires with `PASS_REGULAR_EXPRESSION`; otherwise the harness would be blind to a silently broken ledger.
+  It passes when the ledger exits 1 and prints `FAIL itest_selfcheck: pattern`.
 - `itest_selfcheck_perturb` (`preload`) — the positive control for `MALLOC_PERTURB_`: every byte of a fresh 5000-byte block must be `0x5A` (165 xor 255).
   It is the one control that passes with exit status 0 while its instrument works, and turns red when the byte fill is missing.
 - `itest_selfcheck_header` (`preload`) — flips one byte of a tracked block's header `size` field, which the block's pattern never covers.
@@ -214,12 +213,10 @@ A red control is therefore not a finding about the profiler: it is a broken judg
 
 ### How a crashing control is judged
 
-The last four cannot speak for themselves: a process that a signal kills cannot prove its own death to ctest, and a registration with `WILL_FAIL` passes any run that fails, a clean stop at the mode check included.
-So the binary forks instead (`JudgeMistake` in `contract/workloads/selfcheck.cpp`, the same body for both suites; it allocates nothing).
+The last four run the faulting operation in a fork child so the parent can check its signal (`JudgeMistake` in `contract/workloads/selfcheck.cpp`).
 The child commits the mistake with its stderr on a pipe and a 10-second alarm armed, and leaves normally if nothing stopped it.
 The parent waits for the child, reads its stderr to the end, and judges: only when the child died from the expected signal — and, for the foreign free, its stderr holds the guard's diagnostic — does the parent print its one line, `judge: <case>: the child died from signal N`, and return 0.
-That line is the registration's `PASS_REGULAR_EXPRESSION`, anchored at the start of the output; no other line of the binary matches it.
-Everything else prints a different line and fails the control:
+The control requires both exit status 0 and the judge's diagnostic at the start of the output. A failure reports the unexpected status and the workload output.
 
 - a child that returns from the mistake: `judge: overflow: the child exited with status 0; it was to die from signal 11; its stderr: nothing`;
 - a death from another signal — a hang in the child ends on its alarm: `judge: overflow: the child died from signal 14, not from the expected 11`;
@@ -228,7 +225,6 @@ Everything else prints a different line and fails the control:
 - a guard that is missing: the binary then stops at its mode check with `FAIL itest_selfcheck: expected mode guard, got preload` and exit 1, before it forks, and no `judge:` line is printed.
 
 So a guard that is missing, a guard that lets the mistake through, and a crash of another kind all turn the control red.
-No registration of either suite carries `WILL_FAIL`.
 
 The selfcheck is split across the two suites: the cases `pattern`, `perturb` and `double_free` are one shared workload (`contract/workloads/selfcheck.cpp`), registered here under the names above and in `contract/` under plain glibc only, where the same three cases prove the neutral ledger, the perturb fill and glibc's double-free abort without a profiler in the process.
 The guard cases and the `header` control exist only here.
@@ -312,19 +308,17 @@ No workload calls them by that name: `itest_glibc_bindings` looks them up by nam
 ## Deliberately not asserted
 
 - `memalign` with an alignment of 0 or not a power of two — today's behaviour is a known deviation.
-- The usable size of `pvalloc(0)` — known deviation.
 - The alignment of a block after a `realloc` that moved it — plain glibc loses the extended alignment too; only 16-byte alignment is asserted after any `realloc`.
 
 ## Known limits
 
-- `itest_dl_iter_phdr` deadlocks in a build with `MEMHAWK_SELF_PROFILING` on; the `ReleaseWithTests` preset does not select it.
-- The fork workload registers its own atfork handlers from `main`, after the profiler's.
-  A library that registers allocating handlers before the profiler's is not covered yet: today that deadlocks the fork (audit A11, open).
-- A fork child that allocates after the fork and leaves normally writes no profile: the child loses the worker thread that feeds the writers, and `Stop()` does not drain (audit A12, open).
-  The workload's own children `_exit` on purpose, so the suite does not depend on the missing profile; what a child's profile will show once A12 is fixed needs a test that reads one.
-- Two facts only a CI run can settle, because they depend on the glibc and allocator versions CI has:
-  whether CI's headers declare `free_sized` (and `free_aligned_sized`) under `_GNU_SOURCE` — the workload compiles those calls in for glibc 2.35 and later — and whether CI's `reallocarray` reaches the interposed `realloc` the way this machine's glibc 2.44 does.
-  Both are asserted where they are exercised; if either stops holding, the failing registration is the finding, not something to relax.
+- `itest_dl_iter_phdr` has deadlocked in builds with `MEMHAWK_SELF_PROFILING` enabled. The default `ReleaseWithTests` build uses it off.
+- `itest_fork_handlers` exercises allocating handlers registered before MemHawk (audit A11). `itest_dlopen_threads` and its guard variant exercise concurrent plugin load and unload.
+- `itest_profile_fork_child` requires the PID-specific child profile to contain the child's live allocation after normal exit (audit A12).
+- `itest_profile_plugin_trace_loaded` and `itest_profile_plugin_trace_unloaded` require the profile to identify the plugin frame for the allocation, including after the module unloads (audit A13).
+- `itest_bootstrap_realloc_zero`, `itest_cpp_new_handler`, and the `itest_pvalloc_zero` variants assert host-compatible behavior in the bootstrap, C++ failure, and zero-size page allocation paths.
+- `itest_selfcheck_double_free` can report `SIGSEGV` where the plain glibc control reports `SIGABRT`.
+- The shared workload exercises the sized-free APIs on glibc 2.43 and later. The `reallocarray` coverage also depends on how the host glibc routes the call to `realloc`.
 
 ## Practical notes
 

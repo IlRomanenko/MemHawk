@@ -203,7 +203,7 @@ void CheckMiscCase()
     ptr = nullptr;
 
 #ifdef __GLIBC_PREREQ
-#if __GLIBC_PREREQ(2, 35)
+#if __GLIBC_PREREQ(2, 43)
     constexpr size_t sizedN = 555;
     void* sized = malloc(sizedN); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(sized != nullptr, "malloc for free_sized returned nullptr");

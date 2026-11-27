@@ -10,6 +10,7 @@ int main(int argc, char* argv[])
         return itest::workload::RunForkChild();
     }
 
+    itest::RestoreAllocatorForExec();
     itest::workload::ForkCaseOptions options;
     options.programName = argv[0];
     return itest::workload::RunForkCases(options);

@@ -8,5 +8,6 @@ namespace itest::workload
 // standard library's own allocations on top of them. The profiler-aware main
 // checks the run's mode first.
 int RunCppNewDelete();
+int RunCppNewHandler();
 
 } // namespace itest::workload

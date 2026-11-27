@@ -11,5 +11,6 @@ int main(int argc, char* argv[])
     {
         return itest::workload::RunForkBusyExecChild();
     }
+    itest::RestoreAllocatorForExec();
     return itest::workload::RunForkBusy(environ);
 }

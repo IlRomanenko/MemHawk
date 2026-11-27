@@ -6,9 +6,9 @@ What no unit test can reach is the interception layer — the allocator and C++ 
 This directory holds the tests for that layer, in two suites:
 
 - **`memhawk/`** — the profiler-specific suite: the run modes, the header checks, the guard allocator, the pre-init path, the linked binary, the controls.
-  Its 47 ctest entries run the profiler-aware binaries and are labelled `itest`.
+  Its CTest entries run the profiler-aware binaries and are labelled `itest`.
 - **`contract/`** — the allocator-agnostic suite: the allocation contract, the libc functions that allocate, threads, fork, exec, spawn.
-  Its binaries know nothing about MemHawk; its 43 entries pass under plain glibc, under jemalloc and under heaptrack, and are labelled `contract`.
+  Its binaries know nothing about MemHawk. The CTest entries cover glibc, jemalloc, and Heaptrack and are labelled `contract`.
 
 ## Which suite a test belongs to
 
@@ -18,8 +18,7 @@ A check that reads the profiler's header, needs a trace id, needs the guard allo
 
 The two suites share the workload code, so no workload exists twice and the two copies cannot drift (see [The shared workloads](#the-shared-workloads)).
 
-A workload that fails under another allocator is never patched away: either it depended on something specific to glibc or to MemHawk and is corrected, or the other allocator behaves differently and that is recorded next to its registration.
-The two skips `contract/` has today (see `contract/README.md`) are that record.
+Keep regressions registered and record known failures next to their registrations. Use `mark_known_defect()` to label the affected tests. They run by default. Negative controls require both the expected status and the expected diagnostic. The allocator-neutral harness checks which library supplies `malloc` when a registration declares an expected provider.
 
 ## Layout
 
@@ -95,9 +94,22 @@ cmake --preset ReleaseWithTests && cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -R "^(itest|contract)_" --output-on-failure
 ```
 
-With jemalloc and heaptrack installed, 90 ctest entries match that pattern.
-The suite is growing while a second writer adds profiler-specific tests to `memhawk/`; every count in these three READMEs is of 2026-11-26.
 Every registration carries `TIMEOUT 30`.
+
+The shared GitHub Actions workflow configures with `MEMHAWK_SKIP_KNOWN_DEFECTS=ON`. CTest lists the affected cases as `Not Run (Disabled)`. To reproduce that configuration locally:
+
+```sh
+cmake --preset ReleaseWithTests -DMEMHAWK_SKIP_KNOWN_DEFECTS=ON
+cmake --build out/build/ReleaseWithTests
+ctest --test-dir out/build/ReleaseWithTests -L '^(contract|itest)$' --output-on-failure
+```
+
+To re-enable and run the known cases separately:
+
+```sh
+cmake --preset ReleaseWithTests -DMEMHAWK_SKIP_KNOWN_DEFECTS=OFF
+ctest --test-dir out/build/ReleaseWithTests -L '^known-defect$' --output-on-failure
+```
 
 One suite:
 
@@ -118,22 +130,17 @@ One test:
 ctest --test-dir out/build/ReleaseWithTests -R "^itest_alloc_contract_guard$" --output-on-failure
 ```
 
-### Labels and counts
+### Labels
 
-| Label | Entries | What carries it |
-| --- | --- | --- |
-| `itest` | 47 | every profiler-specific registration |
-| `contract` | 43 | every allocator-agnostic registration |
-| `preload` | 26 | `memhawk/` registrations that run the plain preload mode, the `tcache0` and `mmap` tunable variants included |
-| `guard` | 11 | `memhawk/` registrations with the guard allocator loaded |
-| `excluded` | 2 | `memhawk/` registrations that run the excluded mode |
-| `linked` | 1 | the linked binary |
-| `baseline` | 0 | the mode exists, but no registration uses it: the contract suite's plain-glibc runs are the without-profiler proof now |
-| `jemalloc` | 13 | `contract/` registrations under jemalloc |
-| `heaptrack` | 13 | `contract/` registrations under heaptrack |
+| Label | What carries it |
+| --- | --- |
+| `itest` | MemHawk-specific registrations |
+| `contract` | Allocator-neutral registrations |
+| `preload`, `guard`, `excluded`, `linked` | MemHawk run modes |
+| `jemalloc`, `heaptrack` | Optional allocator contract registrations |
+| `known-defect` | Registered cases with a documented failure or timeout |
 
-`-L` matches each label on its own, so `-L guard` selects the eleven guard registrations and `-L heaptrack` the thirteen heaptrack ones.
-The label counts above are what `ctest -N -L <label>` reports on this machine, as of 2026-11-26; on a machine without jemalloc or heaptrack installed, the `contract` entries for that allocator are not created.
+Use `ctest -N -L <label>` to list the registrations available in the configured build.
 
 ## Reading more
 

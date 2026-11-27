@@ -525,6 +525,43 @@ void CheckStdThreadCase()
     itest::Blocks().CheckAll();
 }
 
+unsigned int g_newHandlerCalls = 0;
+
+void CountAllocationFailure()
+{
+    ++g_newHandlerCalls;
+    throw std::bad_alloc{};
+}
+
+template <typename Allocate>
+void CheckNewHandler(const char* form, Allocate allocate, bool shouldThrow)
+{
+    g_newHandlerCalls = 0;
+    const auto previous = std::set_new_handler(CountAllocationFailure);
+    bool returnedNull = false;
+    bool threw = false;
+    try
+    {
+        returnedNull = allocate() == nullptr;
+    }
+    catch (const std::bad_alloc&)
+    {
+        threw = true;
+    }
+    std::set_new_handler(previous);
+
+    if (g_newHandlerCalls != 1)
+    {
+        itest::FailFormatted(__FILE__, __LINE__, "%s called new_handler %u times, expected one", form,
+                             g_newHandlerCalls);
+    }
+    if (threw != shouldThrow || returnedNull == shouldThrow)
+    {
+        itest::FailFormatted(__FILE__, __LINE__, "%s must %s on allocation failure", form,
+                             shouldThrow ? "throw bad_alloc" : "return null");
+    }
+}
+
 } // namespace
 
 int RunCppNewDelete()
@@ -543,6 +580,31 @@ int RunCppNewDelete()
     CheckStdThreadCase();
 
     ICHECK(itest::Blocks().Count() == 0, "the ledger is not empty at the end");
+    return EXIT_SUCCESS;
+}
+
+int RunCppNewHandler()
+{
+    constexpr auto alignment = std::align_val_t{alignof(A64)};
+    const auto size = itest::Huge();
+    void* (*volatile scalar)(size_t) = &::operator new;
+    void* (*volatile array)(size_t) = &::operator new[];
+    void* (*volatile aligned)(size_t, std::align_val_t) = &::operator new;
+    void* (*volatile alignedArray)(size_t, std::align_val_t) = &::operator new[];
+    void* (*volatile scalarNothrow)(size_t, const std::nothrow_t&) noexcept = &::operator new;
+    void* (*volatile arrayNothrow)(size_t, const std::nothrow_t&) noexcept = &::operator new[];
+    void* (*volatile alignedNothrow)(size_t, std::align_val_t, const std::nothrow_t&) noexcept = &::operator new;
+    void* (*volatile alignedArrayNothrow)(size_t, std::align_val_t, const std::nothrow_t&) noexcept = &::operator new[];
+
+    CheckNewHandler("operator new", [&] { return scalar(size); }, true);
+    CheckNewHandler("operator new[]", [&] { return array(size); }, true);
+    CheckNewHandler("aligned operator new", [&] { return aligned(size, alignment); }, true);
+    CheckNewHandler("aligned operator new[]", [&] { return alignedArray(size, alignment); }, true);
+    CheckNewHandler("nothrow operator new", [&] { return scalarNothrow(size, std::nothrow); }, false);
+    CheckNewHandler("nothrow operator new[]", [&] { return arrayNothrow(size, std::nothrow); }, false);
+    CheckNewHandler("aligned nothrow operator new", [&] { return alignedNothrow(size, alignment, std::nothrow); }, false);
+    CheckNewHandler("aligned nothrow operator new[]", [&] { return alignedArrayNothrow(size, alignment, std::nothrow); },
+                    false);
     return EXIT_SUCCESS;
 }
 

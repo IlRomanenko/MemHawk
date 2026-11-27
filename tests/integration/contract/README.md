@@ -2,7 +2,7 @@
 
 The tests in this directory check what any correct allocator must honour: the C allocation contract, the C++ `new`/`delete` forms, the libc functions that allocate internally, blocks handed between threads, fork, exec and spawn.
 They know nothing about MemHawk.
-Their binaries contain no reference to the profiler's header layout or run modes — no `CheckMode`, no header mirror, no profiler type — and they pass with plain glibc, with jemalloc and with heaptrack preloaded in place of the profiler.
+Their binaries are independent of the profiler's header layout and run modes. The suite exercises plain glibc and preloaded jemalloc and Heaptrack.
 
 One workload body per test lives in `workloads/`, shared with `memhawk/` (see the top-level README).
 The bodies include only `itest_support.h` and assert only allocator-neutral facts.
@@ -14,9 +14,9 @@ The profiler-specific suite compiles the same bodies against its own layer and a
 ctest --test-dir out/build/ReleaseWithTests -R "^contract_" --output-on-failure
 ```
 
-43 entries: twelve workloads under all three allocators, `pvalloc_zero` without jemalloc, `dl_iter_phdr` without heaptrack, and the three selfcheck cases under plain glibc only.
-This suite is not growing; the counts in these three READMEs are of 2026-11-26, while the profiler-specific suite beside it gains tests under a second writer.
 Every registration carries `TIMEOUT 30` and the label `contract`, plus the allocator label `jemalloc` or `heaptrack` where one applies.
+`ITEST_EXPECT_ALLOCATOR` makes `itest::Init()` verify the `malloc` provider. The missing-preload control checks that a loader fallback to glibc produces the expected failure and exit status.
+The self-exec workloads restore `LD_PRELOAD` before spawning a fresh image because Heaptrack clears it at startup.
 
 One allocator:
 
@@ -73,20 +73,14 @@ Whether CI's glibc version routes `reallocarray` to the interposed `realloc` the
 A heaptrack registration asserts one thing only: that the workload passes.
 heaptrack's output is not parsed and nothing depends on its tools.
 
-### The two skips
+### Known failures
 
-A test that fails under another allocator is reported, never patched away: either the test depended on something specific to glibc or MemHawk and is corrected, or the other allocator behaves differently and that is recorded at its registration.
-The suite has two skips, each with its measurement in the comment above the registration:
+These entries carry `known-defect`. They run locally by default and show as disabled when `MEMHAWK_SKIP_KNOWN_DEFECTS` is on.
 
-- **`dl_iter_phdr` — not registered under heaptrack.**
-  heaptrack 1.5.0 unwinds the stack on every allocation.
-  With two threads allocating while a third calls `dl_iterate_phdr` and allocates inside the callback, one thread holds the loader lock and waits for libunwind's registry lock, which another thread holds while it waits for the loader lock.
-  No thread moves: the workload deadlocks.
-  An allocation inside the callback is legal — libunwind itself does it — so this is a defect in heaptrack, not in the test.
-- **`pvalloc_zero` — not registered under jemalloc.**
-  jemalloc 5.4.0 serves `pvalloc(0)` from an 8-byte size class once its small bins are in use, at offset 64 in a page.
-  glibc, heaptrack and tcmalloc page-align it, and the contract of `pvalloc` — not MemHawk's — says a zero request still gets one page.
-  The workload puts jemalloc's small bins into that state on purpose (64 small blocks kept live) and asserts page alignment, so it fails there by design.
+- `contract_pvalloc_zero_jemalloc` exposes an alignment deviation after warming the small bins. The test requires a page-aligned block with positive usable size, as observed under glibc.
+- `contract_dl_iter_phdr_heaptrack` has timed out with concurrent allocation and loader callbacks.
+- `contract_fork_busy_heaptrack` has failed when a fork child hit its watchdog.
+- `contract_dlopen_threads_heaptrack` has timed out intermittently during concurrent plugin load and unload.
 
 ## The heaptrack wrapper
 
@@ -152,13 +146,13 @@ Three registrations run the selfcheck workload under plain glibc only, because t
 
 - `contract_selfcheck_pattern` — flips one byte of a tracked block and passes only when the ledger prints its own `FAIL contract_selfcheck: pattern` line: the proof that the ledger can fail.
 - `contract_selfcheck_perturb` — the positive control for `MALLOC_PERTURB_`: every byte of a fresh 5000-byte block (larger than the tcache ever serves) must hold `0x5A`, 165 xor 255.
-- `contract_selfcheck_double_free` — frees a block twice; hardened glibc must abort, so the mistake is committed in a forked child and the parent judges it (`JudgeMistake`, the shared body): the registration passes only on the judge's line, `judge: double free: the child died from signal 6`, never on a crash of its own and not with `WILL_FAIL`, which would also pass a run that fails for any other reason.
+- `contract_selfcheck_double_free` frees a block twice in a fork child. The control requires the parent to exit 0 and print `judge: double free: the child died from signal 6`.
 
 The profiler suite keeps its own copies of these three and adds its own cases; see `memhawk/README.md`.
 
 ## The workloads
 
-Each workload below has three registrations — `contract_<name>`, `contract_<name>_jemalloc`, `contract_<name>_heaptrack` — unless the skips above say otherwise; the one exception is `selfcheck`, which has three plain-glibc cases (`pattern`, `perturb` and `double_free`) and no allocator variants.
+The contract matrix registers workloads for glibc and each available optional allocator. The `selfcheck` cases exercise plain glibc behavior.
 The bodies are shared with `memhawk/`; that suite runs them under the profiler and asserts its own mechanics on top.
 
 - **`alloc_contract`** — the `malloc` family contract: 23 sizes from 0 to 16 MiB, allocated next to each other and re-checked after every step; two `malloc(0)` calls that must not return the same block; `calloc` zeroing, its zero-count cases `(0, 0)`, `(0, 8)` and `(8, 0)`, and its overflow rejection with `ENOMEM`; the `realloc` chain — one block is taken through the sizes 50, 100, 5000, 70000, 1 MiB, 300 and 64 KiB, and after every step the bytes up to the smaller of the old and the new size still hold their pattern and the block is still aligned the way a plain allocation must be (whether the allocator grew the block in place or moved it is not observed: the old and the new pointer are never compared); a null pointer acts as `malloc`; an oversized request rejected with `ENOMEM` and the original block intact; `realloc(p, 0)` accepted either way — null, or a block that is not live in the ledger and can be freed (MemHawk pins its own outcome, null, in the profiler suite's binding test); `free(NULL)`, `free_sized`, `free_aligned_sized`, `reallocarray`, `malloc_usable_size`; the aligned families `aligned_alloc`, `posix_memalign`, `memalign`, `valloc`, `pvalloc` with alignments 1 to 65536 and sizes 0 to 70000 — `pvalloc` skips 0, which is the workload `pvalloc_zero` — with alignment and page rounding asserted on every block; and the invalid-alignment rejections — `aligned_alloc(0, n)` and `aligned_alloc(24, n)` must fail with `EINVAL` and set `errno`, and `posix_memalign` with 0, 24 or 3 must return `EINVAL` and leave `*memptr` and `errno` untouched.
@@ -185,20 +179,18 @@ The bodies are shared with `memhawk/`; that suite runs them under the profiler a
   The profiler-aware `main` reads the three variables from the environment and requires all three; see `memhawk/README.md`.
 - **`fork_process`** — forks; the child fills and drains a four-million-element list; the parent asserts that the child exited 0 and re-checks its neighbours.
 - **`dl_iter_phdr`** — eight threads call `dl_iterate_phdr` 100000 times each, stressing the loader lock.
-  Not registered under heaptrack: it deadlocks there (see the skips above).
 - **`exit_call`** — eight detached threads allocate and clear lists, then `main` calls `exit()` directly: function-scope destructors do not run, and whatever a library finalizes through its library destructor must survive it.
 - **`not_joined_threads`** — eight detached threads that are never joined; `main` checks its neighbours and returns while they are running.
 - **`rapid_threads`** — 250 iterations of 32 joined threads each, stressing allocator-side thread bookkeeping under high churn.
-- **`pvalloc_zero`** — `pvalloc(0)` is a contract of its own: a zero request still gets one page, page-aligned.
-  The workload first keeps four page-aligned neighbours and 64 small blocks of 1 to 64 bytes live — the state in which jemalloc's small bins are in use and its `pvalloc(0)` would come out at offset 64 in a page — and then asserts that `pvalloc(0)` still returns a page-aligned block.
-  Not registered under jemalloc (see the skips above).
+- **`pvalloc_zero`** — keeps four page-aligned neighbours and 64 small blocks live, then checks that `pvalloc(0)` returns a page-aligned block with positive usable size.
+- **`cpp_new_handler`** — makes an impossible request through each C++ allocation form with a handler installed. Checks the handler call and the throwing or nothrow result against the host runtime's behavior.
 - **`selfcheck`** — the three cases under plain glibc only, described above.
 
 Five of the workloads — `dl_iter_phdr`, `exit_call`, `fork_process`, `not_joined_threads` and `rapid_threads` — share `workloads/neighbours.h`: ten tracked blocks of 300 bytes allocated at the start of the run, re-checked once the workload is done, freed last, so silent corruption of a neighbour is seen.
 
 ## Running a workload by hand
 
-A contract binary needs no environment: no mode is declared, no profiler writes a profile, and the registration adds nothing but `MALLOC_PERTURB_=165` and, for the jemalloc and heaptrack entries, the preload.
+A contract binary can run directly. CTest registrations set `MALLOC_PERTURB_=165`, the expected provider, and the preload for a non-glibc provider.
 With no preload and no variables at all, a workload runs the same checks against plain glibc:
 
 ```sh

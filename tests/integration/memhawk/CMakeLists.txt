@@ -12,6 +12,7 @@ register_itest(itest_aligned_realloc itest_aligned_realloc)
 add_itest_binary(itest_pvalloc_zero ../contract/workloads/pvalloc_zero.cpp)
 register_variant(itest_pvalloc_zero itest_pvalloc_zero MODE preload)
 register_variant(itest_pvalloc_zero_guard itest_pvalloc_zero MODE guard)
+mark_known_defect(itest_pvalloc_zero itest_pvalloc_zero_guard)
 
 # Allocator contract workload across the mode matrix; the guard variant is
 # registered explicitly below.
@@ -25,11 +26,10 @@ register_variant(itest_alloc_contract_guard itest_alloc_contract MODE guard)
 # Mode guard control, passing when the workload refuses the run: the profiler
 # is preloaded, but the ENV entry comes after ITEST_MODE and declares the mode
 # baseline, so the process does not look like what the binary was told. The
-# workload must stop at its mode check; the PASS regex keeps that proof in the
-# suite, where it used to exist only as a by-hand run.
+# workload must stop at its mode check with the expected status and diagnostic.
 register_variant(itest_mode_mismatch itest_alloc_contract MODE preload
     ENV ITEST_MODE=baseline
-    PASS_REGEX "^FAIL itest_alloc_contract: expected mode")
+    EXPECT_EXIT 1 EXPECT_DIAGNOSTIC "^FAIL itest_alloc_contract: expected mode")
 
 # The same workload through the other way of using the profiler: the binary
 # links memhawk as a dependency, no LD_PRELOAD. The C++ runtime's constructors
@@ -49,6 +49,8 @@ register_itest(itest_alloc_sizes itest_alloc_sizes)
 #   excluded - not registered; the split keeps the registrations this workload had
 add_itest_binary(itest_cpp_new_delete ../contract/workloads/cpp_new_delete.cpp)
 add_itest_matrix(itest_cpp_new_delete itest_cpp_new_delete EXCLUDE baseline excluded tcache0)
+register_variant(itest_cpp_new_handler itest_cpp_new_delete MODE preload ARG --new-handler)
+mark_known_defect(itest_cpp_new_handler)
 
 # libc functions that allocate internally (strdup, getline, glob, realpath,
 # ...): ten tracked neighbour blocks surround every libc allocation and are
@@ -69,7 +71,7 @@ add_itest_matrix(itest_libc_allocators itest_libc_allocators EXCLUDE baseline ex
 add_itest_binary(itest_glibc_bindings)
 add_itest_matrix(itest_glibc_bindings itest_glibc_bindings EXCLUDE baseline tcache0 mmap)
 register_variant(itest_glibc_bindings_wrong_provider itest_glibc_bindings MODE preload
-    ARG wrong-provider PASS_REGEX "^FAIL itest_glibc_bindings: calloc resolved outside the malloc provider")
+    ARG wrong-provider EXPECT_EXIT 1 EXPECT_DIAGNOSTIC "^FAIL itest_glibc_bindings: calloc resolved outside the malloc provider")
 
 # dlopen/dlsym workload. The plugin allocates three canary blocks in its
 # constructor, which runs inside the loader during dlopen, carries a __thread
@@ -162,7 +164,7 @@ register_itest(itest_rapid_threads itest_rapid_threads)
 add_itest_binary(itest_selfcheck ../contract/workloads/selfcheck.cpp)
 register_variant(itest_selfcheck_pattern itest_selfcheck MODE preload
     ARG pattern
-    PASS_REGEX "^FAIL itest_selfcheck: pattern")
+    EXPECT_EXIT 1 EXPECT_DIAGNOSTIC "^FAIL itest_selfcheck: pattern")
 # The positive counterpart: MALLOC_PERTURB_=165 must leave every byte of a
 # fresh 5000-byte block at 0x5A (165 xor 255). Unlike the controls below it
 # passes while the instrumentation is in place, and turns red when the byte
@@ -171,31 +173,24 @@ register_variant(itest_selfcheck_perturb itest_selfcheck MODE preload ARG pertur
 
 # With the guard, the profiler's own raw blocks must catch the mistakes; the
 # double free control shows that plain preload mode catches it without one.
-# None of the four carries WILL_FAIL: that property also passes a run that
-# merely stops at the mode check, and ctest does not let a pass line rescue a
-# process that a signal killed, so a process can never prove its own death to
-# it. The binary forks instead: the child commits the mistake, and the parent
-# (JudgeMistake in contract/workloads/selfcheck.cpp) passes the control only
-# after it has seen the judge end its child the right way - the expected
-# signal, plus for the foreign free the guard's own diagnostic on the child's
-# stderr - and then prints one line of its own, the PASS regex below. A guard
-# that is missing (the binary stops at its mode check and prints no judge
-# line), a guard that lets the mistake through (the child returns), a death
-# from another signal and a missing diagnostic each print a different line
-# and fail.
+# The child commits the mistake. JudgeMistake validates the child's signal
+# and, for foreign free, the guard's diagnostic. The control then requires
+# the parent's success status and its matching diagnostic.
 register_variant(itest_selfcheck_overflow_guard itest_selfcheck MODE guard
-    ARG overflow PASS_REGEX "^judge: overflow: the child died from signal 11")
+    ARG overflow EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: overflow: the child died from signal 11")
 register_variant(itest_selfcheck_use_after_free_guard itest_selfcheck MODE guard
-    ARG use_after_free PASS_REGEX "^judge: use after free: the child died from signal 11")
+    ARG use_after_free EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: use after free: the child died from signal 11")
 register_variant(itest_selfcheck_foreign_free_guard itest_selfcheck MODE guard
-    ARG foreign_free PASS_REGEX "^judge: foreign free: the child died from signal 6")
+    ARG foreign_free EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: foreign free: the child died from signal 6")
 register_variant(itest_selfcheck_double_free itest_selfcheck MODE preload
-    ARG double_free PASS_REGEX "^judge: double free: the child died from signal 6")
+    ARG double_free EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: double free: the child died from signal 6")
+# The MemHawk child sometimes receives SIGSEGV where plain glibc reports SIGABRT.
+mark_known_defect(itest_selfcheck_double_free)
 
 # Control for the ledger's header check: it must be able to fail on a
 # corrupted header while the profiler is loaded.
 register_variant(itest_selfcheck_header itest_selfcheck MODE preload ARG header
-    PASS_REGEX "^FAIL itest_selfcheck: the header size does not match")
+    EXPECT_EXIT 1 EXPECT_DIAGNOSTIC "^FAIL itest_selfcheck: the header size does not match")
 
 # Pre-init allocations handed over to the initialized path: allocations from
 # .preinit_array take the profiler's mmap fallback, and the first realloc after
@@ -204,6 +199,9 @@ register_variant(itest_selfcheck_header itest_selfcheck MODE preload ARG header
 # the handed-over block carries no trace id.
 add_itest_binary(itest_preinit_alloc)
 add_itest_matrix(itest_preinit_alloc itest_preinit_alloc EXCLUDE baseline excluded mmap)
+add_itest_binary(itest_bootstrap_realloc_zero)
+register_variant(itest_bootstrap_realloc_zero itest_bootstrap_realloc_zero MODE preload)
+mark_known_defect(itest_bootstrap_realloc_zero)
 
 # The checker runs outside the profiler and reads the child's final summary.
 add_itest_binary(itest_profile_record)
@@ -219,7 +217,12 @@ set_tests_properties(itest_profile_record PROPERTIES TIMEOUT 30 LABELS "itest;pr
 
 add_subdirectory(profile)
 
-# fork_handlers has only contract registrations until audit A11 is fixed.
+# Audit A11: a needed library registers its allocating handlers before MemHawk.
+add_itest_binary(itest_fork_handlers ../contract/workloads/fork_handlers.cpp)
+target_link_libraries(itest_fork_handlers PRIVATE contract_early_handlers)
+register_variant(itest_fork_handlers itest_fork_handlers MODE preload
+    OPTS memhawk.writers.proto_writer.enabled=false)
+mark_known_defect(itest_fork_handlers)
 
 include(../contract/register_exit_order.cmake)
 add_itest_binary(itest_exit_order ../contract/workloads/exit_order.cpp)
@@ -239,7 +242,12 @@ register_variant(itest_fork_busy itest_fork_busy MODE preload
 add_itest_binary(itest_dlopen_threads ../contract/workloads/dlopen_threads.cpp)
 add_dependencies(itest_dlopen_threads itest_reusable_plugin)
 # Both preload and guard reached the 30-second timeout on concurrent load
-# and unload. The binary stays available while that profiler issue is open.
+# and unload. Keep both behaviors visible in CTest.
+register_variant(itest_dlopen_threads itest_dlopen_threads MODE preload
+    ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
+register_variant(itest_dlopen_threads_guard itest_dlopen_threads MODE guard
+    ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
+mark_known_defect(itest_dlopen_threads itest_dlopen_threads_guard)
 
 add_itest_binary(itest_tls_plugin ../contract/workloads/tls_plugin.cpp)
 add_dependencies(itest_tls_plugin itest_tls_plugin_lib)

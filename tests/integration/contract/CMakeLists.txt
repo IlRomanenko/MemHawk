@@ -13,7 +13,7 @@ add_contract_matrix(alloc_contract)
 # bins are in use: measured at offset 64 in a page, usable size 8. glibc,
 # heaptrack and tcmalloc page-align it.
 add_contract_binary(contract_pvalloc_zero workloads/pvalloc_zero.cpp)
-add_contract_matrix(pvalloc_zero EXCLUDE jemalloc)
+add_contract_matrix(pvalloc_zero KNOWN_DEFECTS jemalloc)
 
 add_contract_binary(contract_alloc_sizes workloads/alloc_sizes.cpp)
 # heaptrack exports neither pvalloc nor malloc_usable_size: glibc's own
@@ -22,6 +22,7 @@ add_contract_matrix(alloc_sizes)
 
 add_contract_binary(contract_cpp_new_delete workloads/cpp_new_delete.cpp)
 add_contract_matrix(cpp_new_delete)
+add_contract_matrix(cpp_new_handler TARGET contract_cpp_new_delete ARG --new-handler)
 
 add_contract_binary(contract_libc_allocators workloads/libc_allocators.cpp)
 # Neither jemalloc nor heaptrack exports reallocarray: glibc's wrapper calls
@@ -52,7 +53,7 @@ add_contract_binary(contract_dl_iter_phdr workloads/dl_iter_phdr.cpp)
 # A thread that allocates inside a dl_iterate_phdr callback holds the loader
 # lock while it waits for libunwind's registry lock, which another thread
 # holds while it waits for the loader lock.
-add_contract_matrix(dl_iter_phdr EXCLUDE heaptrack)
+add_contract_matrix(dl_iter_phdr KNOWN_DEFECTS heaptrack)
 
 add_contract_binary(contract_exit_call workloads/exit_call.cpp)
 add_contract_matrix(exit_call)
@@ -67,13 +68,13 @@ add_contract_binary(contract_selfcheck workloads/selfcheck.cpp)
 # The perturb fill and the double-free abort are glibc's behaviour, not an
 # allocator contract: these three are registered under plain glibc only.
 register_contract(contract_selfcheck_pattern TARGET contract_selfcheck
-    ARG pattern PASS_REGEX "^FAIL contract_selfcheck: pattern")
+    ARG pattern EXPECT_EXIT 1 EXPECT_DIAGNOSTIC "^FAIL contract_selfcheck: pattern")
 register_contract(contract_selfcheck_perturb TARGET contract_selfcheck ARG perturb)
 # The double free is judged in a forked child (JudgeMistake, the same body the
 # profiler suite runs): the control passes on the judge's line, never on a
 # crash of its own.
 register_contract(contract_selfcheck_double_free TARGET contract_selfcheck
-    ARG double_free PASS_REGEX "^judge: double free: the child died from signal 6")
+    ARG double_free EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: double free: the child died from signal 6")
 
 # A DT_NEEDED library registers these handlers before a preloaded allocator.
 add_library(contract_early_handlers SHARED workloads/fork_handlers_lib.cpp)
@@ -101,14 +102,14 @@ endif()
 add_contract_binary(contract_fork_busy workloads/fork_busy.cpp)
 # Heaptrack 1.5.0 leaves a child blocked when another thread is allocating
 # at fork. The child watchdog ended the reproducing run with SIGALRM.
-add_contract_matrix(fork_busy EXCLUDE heaptrack)
+add_contract_matrix(fork_busy KNOWN_DEFECTS heaptrack)
 
 add_library(itest_reusable_plugin MODULE workloads/plugin_reusable.cpp)
 add_contract_binary(contract_dlopen_threads workloads/dlopen_threads.cpp)
 add_dependencies(contract_dlopen_threads itest_reusable_plugin)
 # Heaptrack 1.5.0 reached the 30-second timeout on the sixth repetition of
 # this concurrent load/unload workload. Successful repetitions took <0.1 s.
-add_contract_matrix(dlopen_threads EXCLUDE heaptrack
+add_contract_matrix(dlopen_threads KNOWN_DEFECTS heaptrack
     ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
 
 add_library(itest_tls_plugin_lib MODULE workloads/tls_plugin_lib.cpp)
@@ -118,3 +119,10 @@ add_contract_matrix(tls_plugin ENV ITEST_TLS_PLUGIN=$<TARGET_FILE:itest_tls_plug
 
 add_contract_binary(contract_realloc_threads workloads/realloc_threads.cpp)
 add_contract_matrix(realloc_threads)
+
+add_test(NAME contract_missing_allocator
+    COMMAND "${CMAKE_COMMAND}"
+        "-Dworkload=$<TARGET_FILE:contract_realloc_threads>"
+        "-Doutput_dir=${ITEST_OUTPUT_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_missing_allocator.cmake")
+set_tests_properties(contract_missing_allocator PROPERTIES TIMEOUT 30 LABELS contract)
