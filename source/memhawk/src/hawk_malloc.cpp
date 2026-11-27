@@ -366,6 +366,12 @@ void* mmap_realloc(void* ptr, size_t size)
     const AllocInfo* info = reinterpret_cast<AllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
     auto origPtr = reinterpret_cast<char*>(ptr) - info->offset;
 
+    if (!size)
+    {
+        mmap_free(origPtr, *info);
+        return nullptr;
+    }
+
     auto realloced = mmap_malloc(size);
     if (unlikely(!realloced))
     {
