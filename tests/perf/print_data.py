@@ -1,46 +1,146 @@
 #!/usr/bin/env python3
-import csv
-import sys
-import math
+"""Rebuild a benchmark report from the saved manifest and samples."""
+
+import argparse
 from collections import defaultdict
+import json
+import math
+from pathlib import Path
+import random
+import statistics
 
-rows = defaultdict(dict)
-profilers = []
 
-with open(sys.argv[1]) as f:
-    for row in csv.DictReader(f):
-        b, mode = row['bench'], row['mode']
-        rows[b][mode] = row
-        if mode != 'baseline' and mode not in profilers:
-            profilers.append(mode)
+def paired_interval(ratios: list[float]) -> tuple[float, float, float]:
+    rng = random.Random(9371)
+    estimates = sorted(statistics.median(rng.choices(ratios, k=len(ratios))) for _ in range(2000))
+    return statistics.median(ratios), estimates[50], estimates[1949]
 
-if not rows:
-    sys.exit(0)
 
-W = 11
+def timing_statistics(timings_ns: list[int]) -> tuple[str, str, str]:
+    if not timings_ns:
+        return "—", "—", "—"
+    mean_ms = f"{statistics.mean(timings_ns) / 1e6:.6g}"
+    if len(timings_ns) == 1:
+        return mean_ms, "—", "—"
+    variance_ms2 = statistics.variance(timings_ns) / 1e12
+    return mean_ms, f"{variance_ms2:.6g}", f"{math.sqrt(variance_ms2):.6g}"
 
-def fmt_ratio(r):
-    return f"{r:.2f}x" if not math.isnan(r) else "nan"
 
-# Header
-hdr = f"{'benchmark':<22}  {'baseline_ms':>{W}}"
-for p in profilers:
-    hdr += f"  {(p+'_ms'):>{W}}  {'(x)':>5}"
-print(hdr)
-print("─" * len(hdr))
+def scaling_table(manifest: dict, groups: dict) -> list[str]:
+    series = defaultdict(dict)
+    for case in manifest["cases"]:
+        if not case.get("scale_group"):
+            continue
+        for mode in manifest["modes"]:
+            rows = [row for row in groups[case["id"], mode["name"]] if row["status"] == "ok"]
+            if len(rows) < manifest["min_pairs"]:
+                continue
+            work = {(row["threads"], row["allocations"], row["frees"], row["requested_bytes"]) for row in rows}
+            if len(work) != 1:
+                continue
+            workers, *totals = work.pop()
+            elapsed = statistics.median(row["workload_ns"] for row in rows)
+            series[case["scale_group"], mode["name"]][workers] = (elapsed, totals)
 
-for b, modes in rows.items():
-    bl = modes.get('baseline')
-    if not bl:
-        continue
-    bl_ms = int(bl['time_ms'])
-    line = f"{b:<22}  {bl_ms:{W}}"
-    for p in profilers:
-        pm = modes.get(p)
-        if pm:
-            pm_ms = int(pm['time_ms'])
-            r = pm_ms / bl_ms if bl_ms > 0 else math.nan
-            line += f"  {pm_ms:{W}}  {fmt_ratio(r):>5}"
-        else:
-            line += f"  {'n/a':>{W}}  {'n/a':>5}"
-    print(line)
+    lines = []
+    for (group, mode), cases in series.items():
+        if 1 not in cases:
+            continue
+        single, expected = cases[1]
+        for workers, (elapsed, totals) in sorted(cases.items()):
+            speedup = f"{single / elapsed:.2f}×" if totals == expected else "Different work"
+            lines.append(f"| {group} | {mode} | {workers} | {elapsed / 1e6:.3f} | {speedup} |")
+    if not lines:
+        return []
+    return ["", "| Scale group | Mode | Workers | Median workload ms | Speedup vs own 1 worker |",
+            "| --- | --- | ---: | ---: | ---: |", *lines]
+
+
+def report(directory: Path) -> str:
+    manifest = json.loads((directory / "manifest.json").read_text())
+    groups = defaultdict(list)
+    with (directory / "runs.jsonl").open() as samples:
+        for line in samples:
+            row = json.loads(line)
+            if not row["warmup"]:
+                groups[row["case"], row["mode"]].append(row)
+    lines = ["| Mode | Capability | Version |", "| --- | --- | --- |"]
+    for mode in manifest["modes"]:
+        lines.append(f"| {mode['name']} | {mode['capability']} | {mode['version'] or 'see capture manifest'} |")
+    for mode, reason in manifest["unavailable"].items():
+        lines.append(f"| {mode} | Unavailable | {reason} |")
+    if governors := manifest.get("power_governors"):
+        lines.extend(["", f"CPU governors recorded at launch were `{' / '.join(governors)}`."])
+    if preferences := manifest.get("energy_performance_preferences"):
+        lines.extend(["", f"CPU energy-performance preferences at launch were `{' / '.join(preferences)}`."])
+    lines.extend([
+        "",
+        "| Case | Mode | Runs | Workload ms | Capture ms | M alloc/s | Peak RSS MiB | Output MiB | vs glibc |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    variability = []
+    comparisons = []
+    for case in manifest["cases"]:
+        name = case["id"]
+        good = {}
+        for mode in manifest["modes"]:
+            key = mode["name"]
+            good[key] = {row["block"]: row for row in groups[name, key] if row["status"] == "ok"}
+        for mode, samples in good.items():
+            total = len(groups[name, mode])
+            counts = f"{len(samples)}/{total}"
+            workload_times = [row["workload_ns"] for row in samples.values()]
+            capture_times = [row["capture_ns"] for row in samples.values()]
+            timings = (*timing_statistics(workload_times), *timing_statistics(capture_times))
+            variability.append(f"| {name} | {mode} | {len(samples)} | {' | '.join(timings)} |")
+            if not samples:
+                lines.append(f"| {name} | {mode} | {counts} | — | — | — | — | — | — |")
+                continue
+            elapsed = statistics.median(workload_times)
+            capture = statistics.median(capture_times)
+            rss = statistics.median(row["peak_rss_kib"] for row in samples.values())
+            size = statistics.median(row["output_bytes"] for row in samples.values())
+            rate = statistics.median(row["allocations"] * 1000 / row["workload_ns"] for row in samples.values())
+            baseline = good.get("glibc", {})
+            shared = samples.keys() & baseline.keys()
+            slowdown = statistics.median(samples[i]["workload_ns"] / baseline[i]["workload_ns"] for i in shared) if shared else None
+            scaled = f"{slowdown:.2f}×" if slowdown else "—"
+            lines.append(f"| {name} | {mode} | {counts} | {elapsed / 1e6:.3f} | {capture / 1e6:.3f} | "
+                         f"{rate:.2f} | {rss / 1024:.2f} | {size / 1048576:.3f} | {scaled} |")
+        for spec in manifest["modes"]:
+            mode = spec["name"]
+            for reference in spec["compare_to"]:
+                if reference not in good:
+                    continue
+                matched = sorted(good[mode].keys() & good[reference].keys())
+                if len(matched) < max(3, manifest["min_pairs"]):
+                    comparisons.append(f"| {name} | {mode} / {reference} | {len(matched)} | — | Inconclusive |")
+                    continue
+                ratios = [good[mode][i]["workload_ns"] / good[reference][i]["workload_ns"] for i in matched]
+                median, low, high = paired_interval(ratios)
+                direction = reference if low > 1 else mode if high < 1 else "Inconclusive"
+                comparisons.append(f"| {name} | {mode} / {reference} | {len(matched)} | "
+                                   f"{median:.2f}× [{low:.2f}, {high:.2f}] | {direction} |")
+    lines.extend([
+        "",
+        "### Timing variability",
+        "",
+        "Means use all successful measured runs. Sample variance uses n − 1 in the denominator, "
+        "and SD is the sample standard deviation. Variance and SD require at least two samples.",
+        "",
+        "| Case | Mode | Samples | Workload mean (ms) | Workload variance (ms²) | Workload SD (ms) | "
+        "Capture mean (ms) | Capture variance (ms²) | Capture SD (ms) |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        *variability,
+    ])
+    if comparisons:
+        lines.extend(["", "| Case | Workload time ratio | Pairs | Median and 95% interval | Faster |",
+                      "| --- | --- | ---: | ---: | --- |", *comparisons])
+    lines.extend(scaling_table(manifest, groups))
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("campaign", type=Path)
+    print(report(parser.parse_args().campaign), end="")

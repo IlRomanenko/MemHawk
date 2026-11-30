@@ -1,182 +1,233 @@
 #pragma once
 
-/*
- * Shared utilities for memhawk performance benchmarks.
- *
- * Design goals:
- *   - No external deps beyond the C++ standard library.
- *   - Runnable with and without LD_PRELOAD=libmemhawk.so for direct ratio.
- *   - CSV-style output so the driver script can aggregate.
- *   - Reproducible: every bench seeds RNG with a fixed constant.
- *
- * Output format (one line per run, written to stdout):
- *   bench=<name>,threads=<N>,iters=<M>,allocs=<count>,time_ms=<ms>,allocs_per_sec=<rate>
- *
- * Anything else goes to stderr.
- */
+#include <sys/stat.h>
 
-#include <atomic>
+#include <algorithm>
+#include <array>
+#include <barrier>
+#include <charconv>
 #include <chrono>
-#include <condition_variable>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <mutex>
-#include <string>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <limits>
+#include <string_view>
 #include <thread>
+#include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace perf_test
 {
 
-inline uint64_t parse_uint(const char* s, uint64_t fallback)
+using Clock = std::chrono::steady_clock;
+constexpr uint32_t kMaxThreads = 256;
+constexpr uint64_t kMaxIterations = 1ULL << 30;
+constexpr std::size_t kMaxAllocationSize = 1U << 24;
+
+[[noreturn]] inline void fail(const char* message)
 {
-    if (!s || !*s)
+    std::fprintf(stderr, "benchmark: %s\n", message);
+    std::exit(EXIT_FAILURE);
+}
+
+template <std::unsigned_integral T>
+    requires(!std::same_as<T, bool>)
+T env_uint(const char* name, T fallback, T maximum = std::numeric_limits<T>::max(), T minimum = 1)
+{
+    const char* value = std::getenv(name);
+    if (value == nullptr)
     {
         return fallback;
     }
-    char* end = nullptr;
-    const auto v = std::strtoull(s, &end, 10);
-    if (end == s)
+    T result{};
+    const auto* end = value + std::strlen(value);
+    const auto parsed = std::from_chars(value, end, result);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || result < minimum || result > maximum)
     {
-        return fallback;
+        std::fprintf(stderr, "benchmark: %s must be an integer in [%llu, %llu], got '%s'\n", name,
+                     static_cast<unsigned long long>(minimum), static_cast<unsigned long long>(maximum), value);
+        std::exit(EXIT_FAILURE);
     }
-    return v;
+    return result;
 }
 
-inline uint64_t env_uint(const char* name, uint64_t fallback)
+inline uint32_t workers()
 {
-    return parse_uint(std::getenv(name), fallback);
+    return env_uint<uint32_t>("THREADS", std::clamp(std::thread::hardware_concurrency(), 1U, 8U), kMaxThreads);
 }
 
-// Simple xorshift64 — deterministic, fast, no allocations.
-struct Rng
+inline uint64_t iterations(uint64_t fallback)
 {
-    uint64_t state;
-    explicit Rng(uint64_t seed) : state{seed ? seed : 0x9E3779B97F4A7C15ULL} {}
-    uint64_t next()
+    return env_uint("ITERS", fallback, kMaxIterations);
+}
+
+inline uint64_t seed()
+{
+    return env_uint<uint64_t>("BENCH_SEED", 1, std::numeric_limits<uint64_t>::max(), 0);
+}
+
+template <typename T>
+inline void do_not_optimize(const T& value)
+{
+    // Keep the benchmark operation observable in optimized builds.
+    asm volatile("" : : "r,m"(value) : "memory"); // NOLINT(portability-no-assembler)
+}
+
+// Emit a distinct immediate per specialization and retain work after malloc,
+// so identical-code folding and tail calls cannot erase these stack frames.
+// The workloads call malloc and free directly to exercise the selected allocator.
+template <std::size_t Site>
+[[gnu::noinline]] void* allocate_at(std::size_t size)
+{
+    void* ptr = std::malloc(size); // NOLINT(cppcoreguidelines-no-malloc)
+    if (ptr == nullptr)
     {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        return state;
+        std::fprintf(stderr, "benchmark: malloc(%zu) failed\n", size);
+        std::exit(EXIT_FAILURE);
     }
-    uint64_t next_in(uint64_t bound) { return next() % bound; }
-};
+    volatile std::size_t site_id = Site;
+    (void)site_id;
+    do_not_optimize(ptr);
+    return ptr;
+}
 
-// Barrier so all worker threads start measurement at the same time.
-class Barrier
+template <std::size_t... Sites>
+consteval auto allocation_sites(std::index_sequence<Sites...>)
 {
-public:
-    explicit Barrier(uint32_t count) : m_remaining(count), m_total(count) {}
+    return std::array{&allocate_at<Sites>...};
+}
 
-    void wait()
+inline const char* verify_allocator()
+{
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&std::malloc), &info) == 0 || info.dli_fname == nullptr)
     {
-        std::unique_lock lock(m_mt);
-        const auto generation = m_generation;
-        if (--m_remaining == 0)
+        fail("could not identify the malloc provider");
+    }
+    const char* slash = std::strrchr(info.dli_fname, '/');
+    const char* base = slash == nullptr ? info.dli_fname : slash + 1;
+    const char* expected = std::getenv("BENCH_EXPECT_ALLOCATOR");
+    if (expected != nullptr)
+    {
+        struct stat want{};
+        struct stat actual{};
+        const bool matches = std::string_view(expected) == "libc"
+                                 ? std::string_view(base) == "libc.so.6"
+                                 : stat(expected, &want) == 0 && stat(info.dli_fname, &actual) == 0 &&
+                                       want.st_dev == actual.st_dev && want.st_ino == actual.st_ino;
+        if (!matches)
         {
-            m_remaining = m_total;
-            ++m_generation;
-            m_cv.notify_all();
-            return;
+            std::fprintf(stderr, "benchmark: malloc provider mismatch: expected %s, got %s\n", expected,
+                         info.dli_fname);
+            std::exit(EXIT_FAILURE);
         }
-        m_cv.wait(lock, [&] { return generation != m_generation; });
     }
-
-private:
-    std::mutex m_mt;
-    std::condition_variable m_cv;
-    uint32_t m_remaining;
-    uint32_t m_total;
-    uint64_t m_generation{0};
-};
-
-struct Result
-{
-    std::string name;
-    uint32_t threads{1};
-    uint64_t iters{0};
-    uint64_t allocs{0};
-    uint64_t time_ms{0};
-};
-
-inline void emit(const Result& r)
-{
-    const auto rate = r.time_ms > 0
-        ? static_cast<uint64_t>(static_cast<double>(r.allocs) * 1000.0 / static_cast<double>(r.time_ms))
-        : 0ULL;
-    std::printf("bench=%s,threads=%u,iters=%llu,allocs=%llu,time_ms=%llu,allocs_per_sec=%llu\n",
-                r.name.c_str(), r.threads,
-                static_cast<unsigned long long>(r.iters),
-                static_cast<unsigned long long>(r.allocs),
-                static_cast<unsigned long long>(r.time_ms),
-                static_cast<unsigned long long>(rate));
-    std::fflush(stdout);
+    // The canonical path isn't needed in the result. The runner records the
+    // configured binary/library path and checks the provider by inode above.
+    return base;
 }
 
-// Drives a multi-threaded benchmark. `worker(thread_idx)` should perform the
-// timed work and return the number of allocations it issued.
-template <typename WorkerFn>
-inline Result run_threads(std::string name, uint32_t thread_count, uint64_t iters, WorkerFn worker)
+struct Work
 {
-    std::vector<std::thread> threads;
-    threads.reserve(thread_count);
-    std::vector<uint64_t> allocs_per_thread(thread_count, 0);
+    uint64_t completed = 0;
+    uint64_t allocations = 0;
+    uint64_t frees = 0;
+    uint64_t requested_bytes = 0;
+};
 
-    Barrier start(thread_count + 1);
-    std::atomic<uint64_t> finished{0};
-    std::mutex done_mt;
-    std::condition_variable done_cv;
-
-    for (uint32_t i = 0; i < thread_count; ++i)
+inline void emit(const char* name, const char* provider, uint32_t threads, uint64_t iterations_per_worker,
+                 const Work& work, Clock::duration elapsed)
+{
+    // VmHWM belongs to the workload's address space. ru_maxrss can include
+    // the high-water mark inherited from the launcher before exec.
+    char status[4096]{};
+    const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
     {
-        threads.emplace_back([&, i] {
-            start.wait();
-            allocs_per_thread[i] = worker(i);
-            if (++finished == thread_count)
-            {
-                const std::lock_guard lock(done_mt);
-                done_cv.notify_all();
-            }
+        fail("could not open /proc/self/status");
+    }
+    const auto bytes = read(fd, status, sizeof(status) - 1);
+    close(fd);
+    if (bytes <= 0)
+    {
+        fail("could not read workload peak RSS");
+    }
+    const std::string_view fields(status, static_cast<std::size_t>(bytes));
+    constexpr std::string_view rss_field = "\nVmHWM:";
+    const auto peak = fields.find(rss_field);
+    if (peak == std::string_view::npos)
+    {
+        fail("could not read workload peak RSS");
+    }
+    const auto value = fields.find_first_not_of(" \t", peak + rss_field.size());
+    if (value == std::string_view::npos)
+    {
+        fail("could not read workload peak RSS");
+    }
+    uint64_t rss = 0;
+    const auto* fields_end = fields.data() + fields.size();
+    const auto parsed = std::from_chars(fields.data() + value, fields_end, rss);
+    if (parsed.ec != std::errc{} || !std::string_view(parsed.ptr, fields_end).starts_with(" kB\n"))
+    {
+        fail("could not read workload peak RSS");
+    }
+    const auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    std::printf("PERF_RESULT bench=%s,provider=%s,threads=%u,iterations_per_worker=%llu,completed_iterations=%llu,"
+                "allocations=%llu,frees=%llu,requested_bytes=%llu,workload_ns=%lld,peak_rss_kib=%llu\n",
+                name, provider, threads, static_cast<unsigned long long>(iterations_per_worker),
+                static_cast<unsigned long long>(work.completed), static_cast<unsigned long long>(work.allocations),
+                static_cast<unsigned long long>(work.frees), static_cast<unsigned long long>(work.requested_bytes),
+                static_cast<long long>(elapsed_ns), static_cast<unsigned long long>(rss));
+}
+
+// Each worker records its own end before returning. Joining then makes all
+// timestamps and totals visible without adding join latency to workload time.
+template <typename Worker>
+void run_threads(const char* name, const char* provider, uint32_t count, uint64_t iters, Worker worker)
+{
+    struct Result
+    {
+        Work work;
+        Clock::time_point end;
+    };
+
+    std::vector<Result> results(count);
+    std::vector<std::thread> threads;
+    threads.reserve(count);
+    Clock::time_point begun;
+    std::barrier start(static_cast<std::ptrdiff_t>(count) + 1, [&]() noexcept { begun = Clock::now(); });
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        threads.emplace_back([&, index] {
+            start.arrive_and_wait();
+            const Work work = worker(index);
+            const auto end = Clock::now();
+            results[index] = {work, end};
         });
     }
-
-    start.wait();
-    const auto t0 = std::chrono::steady_clock::now();
-
+    start.arrive_and_wait();
+    for (auto& thread : threads)
     {
-        std::unique_lock lock(done_mt);
-        done_cv.wait(lock, [&] { return finished == thread_count; });
-    }
-    const auto t1 = std::chrono::steady_clock::now();
-
-    for (auto& t : threads)
-    {
-        if (t.joinable())
-        {
-            t.join();
-        }
+        thread.join();
     }
 
-    Result r;
-    r.name = std::move(name);
-    r.threads = thread_count;
-    r.iters = iters;
-    r.allocs = 0;
-    for (auto a : allocs_per_thread)
+    Work total;
+    auto end = begun;
+    for (const auto& result : results)
     {
-        r.allocs += a;
+        total.completed += result.work.completed;
+        total.allocations += result.work.allocations;
+        total.frees += result.work.frees;
+        total.requested_bytes += result.work.requested_bytes;
+        end = std::max(end, result.end);
     }
-    r.time_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    return r;
-}
-
-// Stops the optimizer from eliding the result of a computation.
-template <typename T>
-inline void do_not_optimize(T const& value)
-{
-    asm volatile("" : : "r,m"(value) : "memory");
+    emit(name, provider, count, iters, total, end - begun);
 }
 
 } // namespace perf_test

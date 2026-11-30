@@ -1,111 +1,76 @@
-# `tests/perf/` — overhead-characterization benchmarks for memhawk
+# Profiler overhead benchmarks
 
-A small suite designed to **expose memhawk's strengths and weaknesses with measurement**, not stress it for the sake of stressing. Each benchmark targets one dimension of the design.
+Use the same optimized workloads to measure application time and time from launch through native capture finalization. MemHawk writes protobuf captures in both modes. Analysis, symbolization, ClickHouse, and Grafana run outside this suite. The allocation counts in the results describe work completed by the benchmark. Profile accounting has its own checks in `tests/integration`.
 
-## What each benchmark targets
+## Build and verify
 
-| Benchmark            | Dimension exercised                              | Memhawk path it stresses                                            |
-| -------------------- | ------------------------------------------------ | ------------------------------------------------------------------- |
-| `bench_hot_loop`     | Single call site, hot loop                       | Per-thread LRU best case → headline overhead lower bound            |
-| `bench_cardinality`  | N distinct call sites, configurable              | Global `StacktraceTracker` spinlock as N exceeds LRU                |
-| `bench_mixed`        | 16 sites, log-uniform sizes 8B–64KB              | Realistic steady-state — closest to a typical server workload       |
-| `bench_threadpool`   | Many threads, disjoint sites                     | `WorkerUpdateData` sweep cost and `m_thTrackersMt` contention       |
-| `bench_thread_churn` | Rapid create/destroy threads                     | `RegisterThread` + `~ThreadTrackerFinalizer` recycling path         |
-| `bench_recursion`    | Deep recursive function with per-frame allocs    | `CollapseRecursion` (AVX-512 / scalar) cardinality reduction        |
-
-## What this suite is *not*
-
-- Not a substitute for `bench_allocs.cpp` — the headline number from `bench_hot_loop` should match it, that's the cross-check.
-- Not a benchmark of the allocator. The host process's `malloc` is just the work primitive; we measure the *delta* between instrumented and uninstrumented runs.
-- Not a benchmark of symbolization. The symbolizer is offline; runtime overhead is the only thing tested here.
-
-## How to build
-
-The `CMakeLists.txt` here is **standalone** — it doesn't depend on memhawk itself. Build separately:
-
-```bash
-cmake -S perf -B perf/build -DCMAKE_BUILD_TYPE=Release
-cmake --build perf/build -j
+```sh
+cmake --preset ReleaseWithTests
+cmake --build out/build/ReleaseWithTests --target \
+  bench_hot_loop bench_cardinality bench_mixed bench_threadpool bench_thread_churn bench_recursion
+ctest --test-dir out/build/ReleaseWithTests -L '^perf$' --output-on-failure
 ```
 
-That gives you six executables in `perf/build/`, each runnable directly.
+The runner needs Linux and Python 3.11 or newer. The runner, report generator, and chart generator use only the Python standard library. See [requirements.txt](requirements.txt). The benchmark also builds standalone with `cmake -S tests/perf -B out/perf-build -DCMAKE_BUILD_TYPE=Release`. Pass that build directory as the first argument to `run_all.sh`.
 
-## How to run
+## Run a campaign
 
-Easiest: the driver script runs each benchmark first without instrumentation, then with `LD_PRELOAD=libmemhawk.so`, and prints a comparison table.
+From the repository root, select the modes you want to require. The command below uses the workload, trial order, and sampling settings from the performance-governor run. The clean glibc baseline is always enabled.
 
-```bash
-# Assumes libmemhawk.so is in out/dev/ (default dev build); pass a different path if needed.
-./perf/run_all.sh
-
-# Or with explicit paths:
-./perf/run_all.sh /path/to/libmemhawk.so.2.0.00 ./perf/build
+```sh
+MEMHAWK_LIB="$PWD/out/build/ReleaseWithTests/source/memhawk/libmemhawk.so" \
+BYTEHOUND_LIB=/path/to/libbytehound.so \
+taskset -c 0-3 tests/perf/run_all.sh --manifest tests/perf/sampling-comparison.json \
+  --output out/perf/comparison --runs 20 --warmups 3 --seed 20261128 \
+  --sampling-interval-bytes 524288 \
+  --mode memhawk-exact --mode memhawk-sampled --mode memhawk-exact-jemalloc --mode memhawk-sampled-jemalloc \
+  --mode heaptrack --mode bytehound \
+  --mode tcmalloc --mode tcmalloc-off --mode jemalloc-sampled --mode jemalloc-off
 ```
 
-Raw results go to `perf/results.csv`. The summary table prints to stdout.
+- Use a fresh output directory. It contains the resolved manifest, one JSON record per run, stdout and stderr logs, native captures, and a Markdown summary.
+- Without `--mode`, the runner lists unavailable modes and runs the available ones. A mode selected explicitly fails setup if its dependency is missing. Use `JEMALLOC_LIB`, `TCMALLOC_LIB`, `BYTEHOUND_LIB`, or `HEAPTRACK_LIB` to select a library. Set `HEAPTRACK` to select a matching Heaptrack CLI.
+- Set `--sampling-interval-bytes` to choose the average sampling interval (default 524288). Use a power of two when comparing with jemalloc. Native jemalloc runs use cumulative raw samples and a stack limit of 32. MemHawk writes weighted estimates using the existing protobuf fields.
+- The two `-jemalloc` MemHawk modes preload MemHawk first, jemalloc second and set `MALLOC_CONF=prof:false`. An untimed loader probe verifies the four allocator bindings and saves its log under `preflight/`. Each workload also checks the first malloc provider. Use `--manifest tests/perf/sampling-comparison.json` for the bounded six-thread sweep and two single-thread workload controls.
+- Use `--manifest` to adjust the workloads. Each case gives a benchmark name and integer environment settings. Set `--runs N` to choose the number of measured runs per case and mode. The default is 20, with three additional warmups controlled by `--warmups`. The original `--repeats N` spelling is an alias. Use `--warmups 0 --runs 1` with a short manifest for a smoke run.
+- Choose CPU affinity for the host. The published run pinned CPUs 0–3, one logical CPU per physical core on the measured host. Its governor and energy-performance preference were both `performance`. Check the manifest for the recorded values. Reserve capture space before running the event profilers.
 
-Manual invocation (single benchmark, baseline):
+The mode names distinguish sampled jemalloc from legacy gperftools TCMalloc using `HEAPPROFILE`. The allocator-only controls help separate allocator performance from the added profiling work. Native capture format and profiling capabilities accompany the reported results.
 
-```bash
-THREADS=8 ITERS=$((1<<22)) ./perf/build/bench_hot_loop
+## Workloads and output
+
+| Workload | Tunables |
+| --- | --- |
+| `hot_loop` | Repeated allocation/free pairs. `ALLOC_SIZE` selects the request size. |
+| `cardinality` | Cycles through distinct call sites. Use `SITES` between 1 and 1,024 and set `ALLOC_SIZE`. |
+| `mixed` | Replays a seeded allocation schedule with a bounded live set. Set `MIN_SIZE`, `MAX_SIZE`, and `LIVE_CAP`. For fixed-work scaling, set `SHARED_SCHEDULE=1` and use a multiple of 4,096 iterations per worker. |
+| `threadpool` | Sustained work with separate allocation sites for workers and a fixed-size ring. |
+| `thread_churn` | Creates workers in rounds. Set `ROUNDS`, `THREADS_PER`, and `ALLOCS_PER`. |
+| `recursion` | Varies `DEPTH` while `ITERS` holds the number of allocations constant. |
+
+Except for `thread_churn`, set `THREADS` and `ITERS` for the worker count and per-worker operation count. `BENCH_SEED` selects the mixed schedule. Programs report one `PERF_RESULT` line with workload nanoseconds, completed work, the allocation provider, and the application's peak RSS before teardown.
+
+The mixed workload generates its schedule before timing starts with `std::mt19937_64` and standard integer distributions. Separate engines keep the size and call-site sequence steady when `LIVE_CAP` changes. Reuse the same executable and seed to replay a schedule. The performance-governor run uses this schedule for every mode. The older mixed results used xorshift and included live-slot setup in worker time. [Mixed workload implementation](bench_mixed.cpp)
+
+A campaign reports the median workload time and capture time, workload throughput, output bytes, and paired workload-time ratios. The timing variability table shows the mean (ms), sample variance (ms²), and sample standard deviation (ms) for both timing fields. It uses successful measured runs only. Variance and standard deviation require at least two samples. Each comparison pair shares a randomized block. Paired ratios and bootstrap intervals use complete pairs and show the pair count. [Performance-governor results and capture verification](results.md#performance-governor-campaign)
+
+The manifest records the CPU governors and energy-performance preferences exposed by Linux at campaign start. Compare them along with CPU affinity before attributing a change in raw time to the profiler.
+
+Regenerate the summary with:
+
+```sh
+python3 -B tests/perf/print_data.py out/perf/comparison
 ```
 
-Manual invocation (with memhawk):
+The default mixed cases hold total allocations, requested bytes, and aggregate live-set capacity fixed as the worker count increases from one to six. Set `scale_group` to group fixed-work cases in a manifest. The report compares each profiler with its own one-worker time and flags cases with unequal work. `plot_scaling.py` generates an SVG speedup chart from a completed campaign:
 
-```bash
-LD_PRELOAD=./out/dev/libmemhawk.so.2.0.00 \
-  MEMHAWK_OPTS=logging.log_level=warning \
-  THREADS=8 ITERS=$((1<<22)) \
-  ./perf/build/bench_hot_loop
+```sh
+python3 -B tests/perf/plot_scaling.py out/perf/comparison out/perf/comparison/scaling.svg
+python3 -B tests/perf/plot_scaling.py out/perf/comparison out/perf/comparison/relative-to-glibc.svg --normalize glibc
 ```
 
-## Tunables (environment variables)
+The glibc chart divides median workload times by the glibc median at the same worker count in the same campaign. Use `--overlay CAMPAIGN MODE [MODE ...]` to add modes from another campaign with matching workloads. Each added mode uses its own campaign’s glibc baseline.
 
-All benchmarks accept `THREADS` and `ITERS`. Defaults are sized for ~1–10 seconds per run on a modern desktop. Override for longer/shorter runs.
+## Extend the suite
 
-Per-benchmark:
-
-- `bench_cardinality`: `SITES` (default 1024, capped at 1024), `ALLOC_SIZE` (default 64)
-- `bench_mixed`: `LIVE_CAP` (default 4096), `MIN_SIZE` / `MAX_SIZE` (default 8 / 65536)
-- `bench_threadpool`: defaults to `2 × hardware_concurrency` threads
-- `bench_thread_churn`: `ROUNDS` (256), `THREADS_PER` (16), `ALLOCS_PER` (1024)
-- `bench_recursion`: `DEPTH` (64)
-
-## Output format
-
-Each benchmark writes one CSV-ish line to stdout, e.g.:
-
-```
-bench=hot_loop,threads=8,iters=4194304,allocs=67108864,time_ms=1234,allocs_per_sec=54381903
-```
-
-Anything else (warnings, info) goes to stderr. The driver script aggregates stdout lines.
-
-## Suggested first experiments
-
-Once built, the most informative two-hour pass is:
-
-1. **Headline number.** `bench_hot_loop` baseline vs instrumented. Should land around 2.5×; if it's much higher, something regressed.
-2. **Realistic number.** `bench_mixed` baseline vs instrumented. This is the number to publish alongside the headline.
-3. **Cardinality sweep.** `bench_cardinality` with `SITES=64, 256, 1024`. The overhead ratio at each setting tells you whether the LRU is doing its job (flat overhead) or the global tracker is being hammered (rising overhead).
-4. **Thread scaling.** `bench_threadpool` with `THREADS=1, 4, 16, 64`. Sub-linear scaling means the worker iteration is stalling host threads on `m_thTrackersMt`.
-5. **Recursion collapse.** `bench_recursion` with `DEPTH=8, 64, 256`. Flat overhead means the collapse is doing its job; growing overhead means something is up.
-6. **Thread churn.** `bench_thread_churn` measures registration + finalization cost. High overhead here points at the `m_thTrackersMt` spinlock and the LRU rebuild cost per new thread.
-
-If you graph (3), (4), (5) as line charts, that's the most defensible "where the costs are" story you can publish.
-
-## Caveats
-
-- The benchmarks all use `[[gnu::noinline]]` on allocation-site helpers so the unwinder sees distinct frames. If your compiler aggressively ignores the attribute, the site distinction collapses and `bench_cardinality` becomes equivalent to `bench_hot_loop`. Verify with `objdump -d` if results look wrong.
-- `bench_thread_churn` creates many short-lived threads. On systems with low default thread-stack limits (`ulimit -s`), large `THREADS_PER` × `ROUNDS` may exhaust VMA limits.
-- Reported `allocs_per_sec` counts both allocations and frees as "allocations" for throughput — it's a rate metric, not a strict alloc count. Compare apples to apples (same benchmark, baseline vs instrumented).
-- These benchmarks do not exercise the protobuf writer's serialization cost. To measure that, you'd want a workload long enough to flush several snapshots and compare against `MEMHAWK_OPTS=memhawk.writers.proto_writer.enabled=false`.
-
-## Adding a new benchmark
-
-1. Create `bench_<name>.cpp` using `common.h`.
-2. Add `bench_<name>` to the `PERF_BENCHES` list in `CMakeLists.txt`.
-3. Add an entry to the `BENCHES` array in `run_all.sh`.
-4. Add a row to the table at the top of this README explaining what it measures.
-
-Keep each benchmark focused on **one dimension**. If you find yourself adding multiple knobs that change what's being measured, split into two benchmarks.
+Add a C++ workload to the CMake target list and a case to `campaign.json`. Use `common.h` to emit the shared result format. Add a profiler or configuration to the registry in `test_all.py`. Specify its launcher, environment, capture pattern, and comparison references. The scheduler, validation, and report consume the registry.

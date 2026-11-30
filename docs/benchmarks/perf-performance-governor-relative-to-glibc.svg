@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 470" role="img">
+<title>Workload time relative to unprofiled glibc</title>
+<desc>Same thread count and campaign · lower is faster · logarithmic scale.</desc>
+<style>text{font:15px sans-serif;fill:#253047}.grid{stroke:#e1e5eb}.axis{stroke:#687484}.heading{font-size:22px;font-weight:700}.caption{font-size:14px;fill:#526175}</style>
+<rect width="100%" height="100%" fill="white"/>
+<text class="heading" x="402.5" y="29" text-anchor="middle">Workload time relative to unprofiled glibc</text>
+<text class="caption" x="402.5" y="52" text-anchor="middle">Same thread count and campaign · lower is faster · logarithmic scale</text>
+<line class="grid" x1="90" x2="715" y1="386.7" y2="386.7"/>
+<text x="78" y="391.7" text-anchor="end">0.25×</text>
+<line class="grid" x1="90" x2="715" y1="342.2" y2="342.2"/>
+<text x="78" y="347.2" text-anchor="end">0.5×</text>
+<line class="grid" x1="90" x2="715" y1="297.7" y2="297.7"/>
+<text x="78" y="302.7" text-anchor="end">1×</text>
+<line class="grid" x1="90" x2="715" y1="253.2" y2="253.2"/>
+<text x="78" y="258.2" text-anchor="end">2×</text>
+<line class="grid" x1="90" x2="715" y1="208.8" y2="208.8"/>
+<text x="78" y="213.8" text-anchor="end">4×</text>
+<line class="grid" x1="90" x2="715" y1="164.3" y2="164.3"/>
+<text x="78" y="169.3" text-anchor="end">8×</text>
+<line class="grid" x1="90" x2="715" y1="119.8" y2="119.8"/>
+<text x="78" y="124.8" text-anchor="end">16×</text>
+<line class="grid" x1="90" x2="715" y1="75.3" y2="75.3"/>
+<text x="78" y="80.3" text-anchor="end">32×</text>
+<line class="grid" x1="102.0" x2="102.0" y1="70" y2="392"/>
+<text x="102.0" y="417" text-anchor="middle">1</text>
+<line class="grid" x1="222.2" x2="222.2" y1="70" y2="392"/>
+<text x="222.2" y="417" text-anchor="middle">2</text>
+<line class="grid" x1="342.4" x2="342.4" y1="70" y2="392"/>
+<text x="342.4" y="417" text-anchor="middle">3</text>
+<line class="grid" x1="462.6" x2="462.6" y1="70" y2="392"/>
+<text x="462.6" y="417" text-anchor="middle">4</text>
+<line class="grid" x1="582.8" x2="582.8" y1="70" y2="392"/>
+<text x="582.8" y="417" text-anchor="middle">5</text>
+<line class="grid" x1="703.0" x2="703.0" y1="70" y2="392"/>
+<text x="703.0" y="417" text-anchor="middle">6</text>
+<line class="axis" x1="90" x2="90" y1="70" y2="392"/>
+<line class="axis" x1="90" x2="715" y1="392" y2="392"/>
+<path d="M 102.0 297.7 L 222.2 297.7 L 342.4 297.7 L 462.6 297.7 L 582.8 297.7 L 703.0 297.7" fill="none" stroke="#505866" stroke-width="2.5" stroke-dasharray="7 5"/>
+<circle cx="102.0" cy="297.7" r="3.5" fill="#505866"><title>glibc · 1 workers · 1.000×</title></circle>
+<circle cx="222.2" cy="297.7" r="3.5" fill="#505866"><title>glibc · 2 workers · 1.000×</title></circle>
+<circle cx="342.4" cy="297.7" r="3.5" fill="#505866"><title>glibc · 3 workers · 1.000×</title></circle>
+<circle cx="462.6" cy="297.7" r="3.5" fill="#505866"><title>glibc · 4 workers · 1.000×</title></circle>
+<circle cx="582.8" cy="297.7" r="3.5" fill="#505866"><title>glibc · 5 workers · 1.000×</title></circle>
+<circle cx="703.0" cy="297.7" r="3.5" fill="#505866"><title>glibc · 6 workers · 1.000×</title></circle>
+<line x1="741" x2="769" y1="85" y2="85" stroke="#505866" stroke-width="3" stroke-dasharray="7 5"/>
+<text x="779" y="90">glibc</text>
+<path d="M 102.0 238.4 L 222.2 242.6 L 342.4 242.9 L 462.6 245.1 L 582.8 249.8 L 703.0 246.9" fill="none" stroke="#1769aa" stroke-width="2.5"/>
+<circle cx="102.0" cy="238.4" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 1 workers · 2.521×</title></circle>
+<circle cx="222.2" cy="242.6" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 2 workers · 2.360×</title></circle>
+<circle cx="342.4" cy="242.9" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 3 workers · 2.351×</title></circle>
+<circle cx="462.6" cy="245.1" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 4 workers · 2.271×</title></circle>
+<circle cx="582.8" cy="249.8" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 5 workers · 2.109×</title></circle>
+<circle cx="703.0" cy="246.9" r="3.5" fill="#1769aa"><title>MemHawk exact on glibc · 6 workers · 2.209×</title></circle>
+<line x1="741" x2="769" y1="112" y2="112" stroke="#1769aa" stroke-width="3"/>
+<text x="779" y="117">MemHawk exact on glibc</text>
+<path d="M 102.0 286.2 L 222.2 286.8 L 342.4 286.7 L 462.6 286.9 L 582.8 289.1 L 703.0 289.3" fill="none" stroke="#00796b" stroke-width="2.5"/>
+<circle cx="102.0" cy="286.2" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 1 workers · 1.196×</title></circle>
+<circle cx="222.2" cy="286.8" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 2 workers · 1.185×</title></circle>
+<circle cx="342.4" cy="286.7" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 3 workers · 1.187×</title></circle>
+<circle cx="462.6" cy="286.9" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 4 workers · 1.183×</title></circle>
+<circle cx="582.8" cy="289.1" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 5 workers · 1.143×</title></circle>
+<circle cx="703.0" cy="289.3" r="3.5" fill="#00796b"><title>MemHawk sampled on glibc · 6 workers · 1.139×</title></circle>
+<line x1="741" x2="769" y1="139" y2="139" stroke="#00796b" stroke-width="3"/>
+<text x="779" y="144">MemHawk sampled on glibc</text>
+<path d="M 102.0 233.2 L 222.2 238.3 L 342.4 237.1 L 462.6 238.7 L 582.8 245.9 L 703.0 242.1" fill="none" stroke="#7b8c00" stroke-width="2.5"/>
+<circle cx="102.0" cy="233.2" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 1 workers · 2.734×</title></circle>
+<circle cx="222.2" cy="238.3" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 2 workers · 2.523×</title></circle>
+<circle cx="342.4" cy="237.1" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 3 workers · 2.573×</title></circle>
+<circle cx="462.6" cy="238.7" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 4 workers · 2.510×</title></circle>
+<circle cx="582.8" cy="245.9" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 5 workers · 2.242×</title></circle>
+<circle cx="703.0" cy="242.1" r="3.5" fill="#7b8c00"><title>MemHawk exact on jemalloc · 6 workers · 2.380×</title></circle>
+<line x1="741" x2="769" y1="166" y2="166" stroke="#7b8c00" stroke-width="3"/>
+<text x="779" y="171">MemHawk exact on jemalloc</text>
+<path d="M 102.0 271.5 L 222.2 276.5 L 342.4 274.9 L 462.6 277.0 L 582.8 279.8 L 703.0 277.4" fill="none" stroke="#b247a0" stroke-width="2.5"/>
+<circle cx="102.0" cy="271.5" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 1 workers · 1.504×</title></circle>
+<circle cx="222.2" cy="276.5" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 2 workers · 1.392×</title></circle>
+<circle cx="342.4" cy="274.9" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 3 workers · 1.428×</title></circle>
+<circle cx="462.6" cy="277.0" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 4 workers · 1.380×</title></circle>
+<circle cx="582.8" cy="279.8" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 5 workers · 1.322×</title></circle>
+<circle cx="703.0" cy="277.4" r="3.5" fill="#b247a0"><title>MemHawk sampled on jemalloc · 6 workers · 1.373×</title></circle>
+<line x1="741" x2="769" y1="193" y2="193" stroke="#b247a0" stroke-width="3"/>
+<text x="779" y="198">MemHawk sampled on jemalloc</text>
+<path d="M 102.0 268.3 L 222.2 270.4 L 342.4 269.3 L 462.6 270.5 L 582.8 273.7 L 703.0 271.9" fill="none" stroke="#c05600" stroke-width="2.5"/>
+<circle cx="102.0" cy="268.3" r="3.5" fill="#c05600"><title>jemalloc native sampling · 1 workers · 1.581×</title></circle>
+<circle cx="222.2" cy="270.4" r="3.5" fill="#c05600"><title>jemalloc native sampling · 2 workers · 1.530×</title></circle>
+<circle cx="342.4" cy="269.3" r="3.5" fill="#c05600"><title>jemalloc native sampling · 3 workers · 1.557×</title></circle>
+<circle cx="462.6" cy="270.5" r="3.5" fill="#c05600"><title>jemalloc native sampling · 4 workers · 1.527×</title></circle>
+<circle cx="582.8" cy="273.7" r="3.5" fill="#c05600"><title>jemalloc native sampling · 5 workers · 1.454×</title></circle>
+<circle cx="703.0" cy="271.9" r="3.5" fill="#c05600"><title>jemalloc native sampling · 6 workers · 1.495×</title></circle>
+<line x1="741" x2="769" y1="220" y2="220" stroke="#c05600" stroke-width="3"/>
+<text x="779" y="225">jemalloc native sampling</text>
+<path d="M 102.0 294.2 L 222.2 293.8 L 342.4 293.4 L 462.6 294.4 L 582.8 295.3 L 703.0 292.7" fill="none" stroke="#8b6a30" stroke-width="2.5"/>
+<circle cx="102.0" cy="294.2" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 1 workers · 1.057×</title></circle>
+<circle cx="222.2" cy="293.8" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 2 workers · 1.064×</title></circle>
+<circle cx="342.4" cy="293.4" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 3 workers · 1.070×</title></circle>
+<circle cx="462.6" cy="294.4" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 4 workers · 1.054×</title></circle>
+<circle cx="582.8" cy="295.3" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 5 workers · 1.038×</title></circle>
+<circle cx="703.0" cy="292.7" r="3.5" fill="#8b6a30"><title>jemalloc unprofiled · 6 workers · 1.082×</title></circle>
+<line x1="741" x2="769" y1="247" y2="247" stroke="#8b6a30" stroke-width="3"/>
+<text x="779" y="252">jemalloc unprofiled</text>
+<path d="M 102.0 214.8 L 222.2 153.9 L 342.4 121.5 L 462.6 101.2 L 582.8 98.7 L 703.0 78.9" fill="none" stroke="#b53d52" stroke-width="2.5"/>
+<circle cx="102.0" cy="214.8" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 1 workers · 3.640×</title></circle>
+<circle cx="222.2" cy="153.9" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 2 workers · 9.407×</title></circle>
+<circle cx="342.4" cy="121.5" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 3 workers · 15.596×</title></circle>
+<circle cx="462.6" cy="101.2" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 4 workers · 21.387×</title></circle>
+<circle cx="582.8" cy="98.7" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 5 workers · 22.248×</title></circle>
+<circle cx="703.0" cy="78.9" r="3.5" fill="#b53d52"><title>gperftools TCMalloc profiling · 6 workers · 30.293×</title></circle>
+<line x1="741" x2="769" y1="274" y2="274" stroke="#b53d52" stroke-width="3"/>
+<text x="779" y="279">gperftools TCMalloc profiling</text>
+<path d="M 102.0 385.7 L 222.2 382.4 L 342.4 380.4 L 462.6 378.7 L 582.8 370.9 L 703.0 365.6" fill="none" stroke="#7277b6" stroke-width="2.5"/>
+<circle cx="102.0" cy="385.7" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 1 workers · 0.254×</title></circle>
+<circle cx="222.2" cy="382.4" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 2 workers · 0.267×</title></circle>
+<circle cx="342.4" cy="380.4" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 3 workers · 0.276×</title></circle>
+<circle cx="462.6" cy="378.7" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 4 workers · 0.283×</title></circle>
+<circle cx="582.8" cy="370.9" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 5 workers · 0.320×</title></circle>
+<circle cx="703.0" cy="365.6" r="3.5" fill="#7277b6"><title>gperftools TCMalloc unprofiled · 6 workers · 0.347×</title></circle>
+<line x1="741" x2="769" y1="301" y2="301" stroke="#7277b6" stroke-width="3"/>
+<text x="779" y="306">gperftools TCMalloc unprofiled</text>
+<path d="M 102.0 176.9 L 222.2 171.1 L 342.4 157.5 L 462.6 135.3 L 582.8 148.4 L 703.0 147.1" fill="none" stroke="#7950a1" stroke-width="2.5"/>
+<circle cx="102.0" cy="176.9" r="3.5" fill="#7950a1"><title>Bytehound · 1 workers · 6.570×</title></circle>
+<circle cx="222.2" cy="171.1" r="3.5" fill="#7950a1"><title>Bytehound · 2 workers · 7.189×</title></circle>
+<circle cx="342.4" cy="157.5" r="3.5" fill="#7950a1"><title>Bytehound · 3 workers · 8.896×</title></circle>
+<circle cx="462.6" cy="135.3" r="3.5" fill="#7950a1"><title>Bytehound · 4 workers · 12.572×</title></circle>
+<circle cx="582.8" cy="148.4" r="3.5" fill="#7950a1"><title>Bytehound · 5 workers · 10.246×</title></circle>
+<circle cx="703.0" cy="147.1" r="3.5" fill="#7950a1"><title>Bytehound · 6 workers · 10.457×</title></circle>
+<line x1="741" x2="769" y1="328" y2="328" stroke="#7950a1" stroke-width="3"/>
+<text x="779" y="333">Bytehound</text>
+<path d="M 102.0 225.3 L 222.2 182.4 L 342.4 158.2 L 462.6 139.5 L 582.8 149.9 L 703.0 143.3" fill="none" stroke="#40772e" stroke-width="2.5"/>
+<circle cx="102.0" cy="225.3" r="3.5" fill="#40772e"><title>Heaptrack · 1 workers · 3.091×</title></circle>
+<circle cx="222.2" cy="182.4" r="3.5" fill="#40772e"><title>Heaptrack · 2 workers · 6.031×</title></circle>
+<circle cx="342.4" cy="158.2" r="3.5" fill="#40772e"><title>Heaptrack · 3 workers · 8.801×</title></circle>
+<circle cx="462.6" cy="139.5" r="3.5" fill="#40772e"><title>Heaptrack · 4 workers · 11.765×</title></circle>
+<circle cx="582.8" cy="149.9" r="3.5" fill="#40772e"><title>Heaptrack · 5 workers · 10.009×</title></circle>
+<circle cx="703.0" cy="143.3" r="3.5" fill="#40772e"><title>Heaptrack · 6 workers · 11.098×</title></circle>
+<line x1="741" x2="769" y1="355" y2="355" stroke="#40772e" stroke-width="3"/>
+<text x="779" y="360">Heaptrack</text>
+<text x="402.5" y="450" text-anchor="middle">Worker threads</text>
+<text x="23" y="231.0" text-anchor="middle" transform="rotate(-90 23 231.0)">Median time ÷ glibc median time</text>
+</svg>

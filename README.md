@@ -15,8 +15,8 @@ MemHawk traces all memory allocations and summarizes them by stack traces. It he
 
 | Feature | Description |
 |---------|-------------|
-| **Fast** | Minimal-locking, thread-local architecture; 2.5x slowdown vs 80x+ with tcmalloc |
-| **Accurate** | Tracks every malloc/free — no sampling, no missed events |
+| **Fast** | Thread-local allocation tracking and stack aggregation |
+| **Accurate** | Exact mode tracks every allocation and free; optional byte sampling estimates allocation counts and sizes. |
 | **Smart** | Groups allocations by stack traces, not millions of individual events |
 | **Flexible** | DWARF debug info or frame pointers for stack unwinding |
 | **Self-contained** | Zero runtime deps — single `.so`, all deps are statically linked |
@@ -27,17 +27,29 @@ MemHawk traces all memory allocations and summarizes them by stack traces. It he
 
 ## Benchmarks
 
-Performance was tested on an `Intel(R) Core(TM) i9-9900KF CPU @ 3.60GHz` with **16 threads**. The difference in speed becomes even more noticeable as the number of threads increases. The benchmark source is available in `tests/bench_allocs.cpp`.
+Median workload times are from one `ReleaseWithTests` campaign on an Intel Core i7-1165G7 with the CPU governor and energy-performance preference both set to `performance`. Each mixed case performed 1,228,800 allocations and frees and requested 14,610,608,400 bytes. Each mode and worker count had 20 measured runs after three warmups. Capture time includes launch through process exit and is reported separately. [Host settings, variability, and workload controls](tests/perf/results.md#performance-governor-campaign). [Capture verification and controls](tests/perf/results.md#performance-governor-campaign)
 
-| Profiler / Allocator                          | Time    | Slowdown |
-| --------------------------------------------- | ------- | -------- |
-| tcmalloc.so                                   | 50991ms | 82.8x    |
-| heaptrack.so                                  | 25512ms | 41.4x    |
-| **libmemhawk.so**                             | 1555ms  | 2.52x    |
-| system malloc (baseline)                      | 616ms   | 1x       |
-| jemalloc.so                                   | 311ms   | 0.5x     |
+| Profiler mode | 1 thread ms | 2 threads ms | 3 threads ms | 4 threads ms | 5 threads ms | 6 threads ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| glibc | 99.127 | 53.069 | 38.489 | 30.220 | 37.934 | 34.565 |
+| MemHawk exact on glibc | 249.851 | 125.234 | 90.502 | 68.622 | 80.016 | 76.365 |
+| MemHawk exact on jemalloc | 270.977 | 133.900 | 99.048 | 75.861 | 85.040 | 82.252 |
+| MemHawk sampled on glibc | 118.540 | 62.894 | 45.704 | 35.757 | 43.373 | 39.385 |
+| MemHawk sampled on jemalloc | 149.119 | 73.866 | 54.947 | 41.716 | 50.164 | 47.445 |
+| jemalloc native sampling | 156.673 | 81.193 | 59.920 | 46.148 | 55.165 | 51.670 |
+| jemalloc profiling off | 104.779 | 56.443 | 41.177 | 31.838 | 39.388 | 37.397 |
+| gperftools TCMalloc heap profiling | 360.795 | 499.197 | 600.265 | 646.305 | 843.955 | 1047.089 |
+| gperftools TCMalloc profiling off | 25.154 | 14.179 | 10.615 | 8.558 | 12.122 | 11.990 |
+| Bytehound | 651.304 | 381.500 | 342.406 | 379.913 | 388.668 | 361.446 |
+| Heaptrack | 306.400 | 320.044 | 338.739 | 355.550 | 379.662 | 383.610 |
 
-**N.B.** Jemalloc is the fastest option, but it performs probabilistic sampling instead of full profiling and omits information about total allocation count on given trace.
+![Fixed-work profiler speedup relative to one worker](docs/benchmarks/perf-performance-governor-scaling.svg)
+
+Each curve uses its own one-worker time. Five and six workers share the same four pinned physical cores.
+
+![Median workload time relative to unprofiled glibc at the same worker count](docs/benchmarks/perf-performance-governor-relative-to-glibc.svg)
+
+The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on jemalloc, MemHawk sampling had a shorter workload time than native jemalloc sampling (41.716 vs 46.148 ms) and a longer capture time (53.288 vs 48.880 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
 
 ## Quick Start
 
@@ -133,6 +145,12 @@ MemHawk can also be linked into your application. In that case, it's recommended
 ## Configuration
 
 MemHawk's behavior can be controlled via the `MEMHAWK_OPTS` environment variable. Multiple options can be separated by a colon (`:`).
+
+Set `memhawk.sampling_interval_bytes=524288` to sample allocation stacks with a mean interval of 512 KiB of requested bytes. The default value of zero enables exact tracking.
+
+```sh
+MEMHAWK_OPTS=memhawk.sampling_interval_bytes=524288 LD_PRELOAD="/path/to/libmemhawk.so"./app
+```
 
 To see a full list of available options and their default values, run:
 

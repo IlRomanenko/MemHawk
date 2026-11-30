@@ -1,119 +1,114 @@
-/*
- * bench_mixed — realistic mix of sizes and call sites, balanced alloc/free.
- *
- * What it measures: steady-state overhead under conditions resembling a
- * typical server workload. 16 distinct call sites (fits comfortably in
- * the LRU), log-uniform allocation sizes from 8B to 64KB, and a
- * live-set bounded at LIVE_CAP so allocations and frees are balanced.
- *
- * This is the benchmark I'd use to publish a "representative" overhead
- * number — more honest than bench_hot_loop, less adversarial than
- * bench_cardinality.
- *
- * Tunables:
- *   THREADS    workers (default: hardware_concurrency)
- *   ITERS      iterations per worker  (default: 1 << 19)
- *   LIVE_CAP   live working set size  (default: 4096)
- *   MIN_SIZE   smallest alloc bytes   (default: 8)
- *   MAX_SIZE   largest alloc bytes    (default: 65536)
- */
-
 #include "common.h"
 
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <thread>
-#include <vector>
+#include <bit>
+#include <new>
+#include <random>
+#include <span>
 
 namespace
 {
+constexpr std::size_t kSites = 16;
+constexpr std::size_t kScheduleLength = 4096;
 
-[[gnu::noinline]] void* alloc_small_string(std::size_t sz)  { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_small_struct(std::size_t sz)  { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_small_node(std::size_t sz)    { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_small_buffer(std::size_t sz)  { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_medium_struct(std::size_t sz) { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_medium_array(std::size_t sz)  { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_medium_object(std::size_t sz) { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_medium_string(std::size_t sz) { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_buffer_4k(std::size_t sz)     { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_buffer_8k(std::size_t sz)     { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_buffer_16k(std::size_t sz)    { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_buffer_32k(std::size_t sz)    { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_large_buf(std::size_t sz)     { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_large_arr(std::size_t sz)     { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_large_obj(std::size_t sz)     { return std::malloc(sz); }
-[[gnu::noinline]] void* alloc_misc(std::size_t sz)          { return std::malloc(sz); }
+constexpr auto sites = perf_test::allocation_sites(std::make_index_sequence<kSites>{});
 
-using FnPtr = void* (*)(std::size_t);
-constexpr FnPtr SITES[16] = {
-    alloc_small_string,  alloc_small_struct,  alloc_small_node,    alloc_small_buffer,
-    alloc_medium_struct, alloc_medium_array,  alloc_medium_object, alloc_medium_string,
-    alloc_buffer_4k,     alloc_buffer_8k,     alloc_buffer_16k,    alloc_buffer_32k,
-    alloc_large_buf,     alloc_large_arr,     alloc_large_obj,     alloc_misc,
+struct Request
+{
+    std::size_t site;
+    std::size_t size;
+    std::size_t slot;
 };
 
-// Log-uniform random size in [min, max]: pick a random bit-width.
-inline std::size_t pick_size(perf_test::Rng& rng, std::size_t min, std::size_t max)
+using Schedule = std::array<Request, kScheduleLength>;
+
+Schedule make_schedule(uint64_t seed, std::size_t minimum, std::size_t maximum, std::size_t live_cap)
 {
-    const auto lo_bits = 64 - __builtin_clzll(min ? min : 1);
-    const auto hi_bits = 64 - __builtin_clzll(max);
-    const auto bits = lo_bits + static_cast<int>(rng.next_in(static_cast<uint64_t>(hi_bits - lo_bits + 1)));
-    auto v = (1ULL << (bits - 1)) + rng.next_in(1ULL << (bits - 1));
-    if (v < min) v = min;
-    if (v > max) v = max;
-    return static_cast<std::size_t>(v);
+    // Changing the live cap must leave the size and call-site sequences intact.
+    std::mt19937_64 request_rng(seed);
+    constexpr uint64_t slot_seed_mask = 0x9e3779b97f4a7c15ULL;
+    std::mt19937_64 slot_rng(seed ^ slot_seed_mask);
+    std::uniform_int_distribution order_distribution(std::bit_width(minimum) - 1, std::bit_width(maximum) - 1);
+    std::uniform_int_distribution<std::size_t> site_distribution(0, kSites - 1);
+    std::uniform_int_distribution<std::size_t> slot_distribution(0, live_cap - 1);
+    Schedule schedule{};
+    for (auto& request : schedule)
+    {
+        const std::size_t bucket = std::size_t{1} << order_distribution(request_rng);
+        const auto low = std::max(minimum, bucket);
+        const auto high = std::min(maximum, 2 * bucket - 1);
+        std::uniform_int_distribution size_distribution(low, high);
+        request = {
+            .site = site_distribution(request_rng),
+            .size = size_distribution(request_rng),
+            .slot = slot_distribution(slot_rng),
+        };
+    }
+    return schedule;
 }
-
-struct Entry { void* p; };
-
 } // namespace
 
 int main()
 {
-    const uint32_t threads = static_cast<uint32_t>(
-        perf_test::env_uint("THREADS", std::thread::hardware_concurrency()));
-    const uint64_t iters = perf_test::env_uint("ITERS", 1ULL << 19);
-    const uint32_t live_cap = static_cast<uint32_t>(perf_test::env_uint("LIVE_CAP", 4096));
-    const std::size_t min_sz = static_cast<std::size_t>(perf_test::env_uint("MIN_SIZE", 8));
-    const std::size_t max_sz = static_cast<std::size_t>(perf_test::env_uint("MAX_SIZE", 65536));
+    const char* provider = perf_test::verify_allocator();
+    const auto threads = perf_test::workers();
+    const auto iters = perf_test::iterations(1ULL << 19);
+    const auto live_cap = perf_test::env_uint<std::size_t>("LIVE_CAP", 4096, 1U << 20);
+    const auto low = perf_test::env_uint<std::size_t>("MIN_SIZE", 8, perf_test::kMaxAllocationSize);
+    const auto high = perf_test::env_uint<std::size_t>("MAX_SIZE", 65536, perf_test::kMaxAllocationSize);
+    if (low > high)
+    {
+        perf_test::fail("MIN_SIZE must be at most MAX_SIZE");
+    }
 
-    const auto worker = [&](uint32_t idx) -> uint64_t {
-        perf_test::Rng rng(0xCAFEBABEULL ^ (uint64_t(idx) << 32));
-        std::vector<Entry> live;
-        live.reserve(live_cap);
-        uint64_t allocs = 0;
+    const auto seed = perf_test::seed();
+    const bool shared_schedule = perf_test::env_uint("SHARED_SCHEDULE", 0U, 1U, 0U) != 0;
+    if (shared_schedule && iters % kScheduleLength != 0)
+    {
+        perf_test::fail("SHARED_SCHEDULE requires ITERS to be a multiple of 4096");
+    }
+    const auto schedule_count = shared_schedule ? 1U : threads;
+    std::vector<Schedule> schedules;
+    schedules.reserve(schedule_count);
+    for (uint32_t i = 0; i < schedule_count; ++i)
+    {
+        schedules.push_back(make_schedule(seed ^ (uint64_t{i} << 32), low, high, live_cap));
+    }
 
+    // Separate slices even when a worker has only one live slot.
+#ifdef __cpp_lib_hardware_interference_size
+    constexpr auto cache_line_bytes = std::hardware_destructive_interference_size;
+#else
+    constexpr std::size_t cache_line_bytes = 128;
+#endif
+    constexpr auto padding = (cache_line_bytes + sizeof(void*) - 1) / sizeof(void*);
+    const auto slot_stride = live_cap + padding;
+    std::vector<void*> slots(threads * slot_stride, nullptr);
+    perf_test::run_threads("mixed", provider, threads, iters, [&](uint32_t index) {
+        const auto& schedule = schedules[shared_schedule ? 0 : index];
+        const auto offset = shared_schedule ? kScheduleLength * index / threads : 0;
+        const auto live = std::span{slots}.subspan(index * slot_stride, live_cap);
+        uint64_t requested_bytes = 0;
         for (uint64_t i = 0; i < iters; ++i)
         {
-            const auto site = rng.next_in(16);
-            const auto sz = pick_size(rng, min_sz, max_sz);
-            void* p = SITES[site](sz);
-            std::memset(p, 0, std::min<std::size_t>(sz, 64)); // touch a cache line
-            ++allocs;
-
-            if (live.size() >= live_cap)
+            const auto& request = schedule[(i + offset) % kScheduleLength];
+            void* ptr = sites[request.site](request.size);
+            std::memset(ptr, 0, std::min<std::size_t>(request.size, 64));
+            perf_test::do_not_optimize(ptr);
+            auto& slot = live[request.slot];
+            if (slot != nullptr)
             {
-                const auto victim = rng.next_in(live.size());
-                std::free(live[victim].p);
-                live[victim].p = p;
-                ++allocs; // count the free as an "alloc" event for throughput
+                std::free(slot); // NOLINT(cppcoreguidelines-no-malloc)
             }
-            else
-            {
-                live.push_back({p});
-            }
+            slot = ptr;
+            requested_bytes += request.size;
         }
-        for (auto& e : live)
+        for (void* ptr : live)
         {
-            std::free(e.p);
-            ++allocs;
+            if (ptr != nullptr)
+            {
+                std::free(ptr); // NOLINT(cppcoreguidelines-no-malloc)
+            }
         }
-        return allocs;
-    };
-
-    auto r = perf_test::run_threads("mixed", threads, iters, worker);
-    perf_test::emit(r);
-    return 0;
+        return perf_test::Work{iters, iters, iters, requested_bytes};
+    });
 }
