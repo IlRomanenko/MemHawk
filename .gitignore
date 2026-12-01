@@ -1,6 +1,7 @@
 .cache
 .vscode
 .notes
+.claude/settings.local.json
 out
 build
 target
