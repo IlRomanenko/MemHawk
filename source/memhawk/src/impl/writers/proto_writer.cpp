@@ -2,6 +2,8 @@
 #include "proto_writer.h"
 
 #include "logging.h"
+#include "sampling.h"
+#include "trace_id.h"
 
 #include <google/protobuf/arena.h>
 #include <google/protobuf/io/coded_stream.h>
@@ -73,7 +75,7 @@ ProtobufWriter::ProtobufWriter(ProtobufWriterConfig cfg, std::shared_ptr<IStackt
     m_ofstream = std::make_unique<std::ofstream>(filename, std::ios_base::out | std::ios_base::binary);
     WriteProcessInfo();
     // account empty allocation in order to correctly start time tracking
-    ProtobufWriter::AccountSnapshot({{0, {}}}, {});
+    ProtobufWriter::AccountSnapshot({{TraceId{}, {}}}, {});
     ProtobufWriter::FlushData();
 }
 
@@ -170,21 +172,21 @@ void ProtobufWriter::FillProcessInfo(proto::ProcessInfo* info)
 
 void ProtobufWriter::FillAllocSummary(proto::AllocSummary* protoSummary, const AllocSummary& summary)
 {
-    protoSummary->set_active(summary.active);
+    protoSummary->set_active(summary.active.Rounded());
     protoSummary->set_overhead(summary.overhead);
     protoSummary->set_size(summary.size);
     protoSummary->set_totalbytes(summary.totalBytes);
-    protoSummary->set_totalcount(summary.totalCount);
+    protoSummary->set_totalcount(summary.totalCount.Rounded());
 }
 
-void ProtobufWriter::FillChangedSummary(uint32_t traceId, proto::TracedAllocSummary* tracedSummary)
+void ProtobufWriter::FillChangedSummary(TraceId traceId, proto::TracedAllocSummary* tracedSummary)
 {
     const auto& summary = m_localSummaries[traceId];
-    tracedSummary->set_traceid(traceId);
+    tracedSummary->set_traceid(traceId.GetTraceId());
     FillAllocSummary(tracedSummary->mutable_actual(), summary);
 }
 
-void ProtobufWriter::AddStacktrace(uint32_t traceId, proto::Snapshot* snapshot)
+void ProtobufWriter::AddStacktrace(TraceId traceId, proto::Snapshot* snapshot)
 {
     auto trace = m_finder->GetStacktraceFromId(traceId);
     if (!trace)
@@ -192,7 +194,7 @@ void ProtobufWriter::AddStacktrace(uint32_t traceId, proto::Snapshot* snapshot)
         return;
     }
     auto* stacktrace = snapshot->add_stacktraces();
-    stacktrace->set_traceid(traceId);
+    stacktrace->set_traceid(traceId.GetTraceId());
     for (const auto& ptr : trace->GetTrace())
     {
         const auto ptrValue = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr)) - 1;

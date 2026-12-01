@@ -81,6 +81,13 @@ struct LoggingConfig
     CONFIG_VAR_OPT(std::string_view, LogDir, "log_dir", "./");
 };
 
+struct SamplingConfig
+{
+    CONFIG_VAR_OPT(bool, Enabled, "enabled", false);
+    CONFIG_VAR_OPT(uint32_t, BytesInterval, "bytes_interval", 512 * 1024);
+    CONFIG_VAR_OPT(uint32_t, ScalingCoef, "scaling_coef", 512);
+};
+
 struct UnwindConfig
 {
     CONFIG_VAR_OPT(bool, UseAbslStacktraces, "absl", false);
@@ -93,6 +100,7 @@ struct MainConfig
     CONFIG_VAR_OPT(MemHawkConfig, MemHawk, "memhawk", {});
     CONFIG_VAR_OPT(LoggingConfig, Logging, "logging", {});
     CONFIG_VAR_OPT(UnwindConfig, Unwind, "unwind", {});
+    CONFIG_VAR_OPT(SamplingConfig, Sampling, "sampling", {});
     CONFIG_VAR_OPT(bool, Help, "help", false);
 };
 
@@ -109,5 +117,6 @@ BOOST_HANA_ADAPT_STRUCT(memhawk::WritersConfig, TextWriter, ProtobufWriter, Heap
 BOOST_HANA_ADAPT_STRUCT(memhawk::MemHawkConfig, TrackingWorker, MaxPostponed, TrackerDumpingPeriodMs, LruStackSize,
                         InnerTracker, ExternalTracker, Writers, CollapseRecursionDepth);
 BOOST_HANA_ADAPT_STRUCT(memhawk::LoggingConfig, MainLogIntoFile, LoggingLevel, LogDir);
+BOOST_HANA_ADAPT_STRUCT(memhawk::SamplingConfig, Enabled, BytesInterval, ScalingCoef);
 BOOST_HANA_ADAPT_STRUCT(memhawk::UnwindConfig, UseAbslStacktraces, TrackDepth);
-BOOST_HANA_ADAPT_STRUCT(memhawk::MainConfig, PrognameRegex, MemHawk, Logging, Unwind, Help);
+BOOST_HANA_ADAPT_STRUCT(memhawk::MainConfig, PrognameRegex, MemHawk, Logging, Unwind, Sampling, Help);

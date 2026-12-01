@@ -27,7 +27,7 @@ public:
 class StacktraceFinderMock : public IStacktraceFinder
 {
 public:
-    MOCK_METHOD(std::optional<Stacktrace>, GetStacktraceFromId, (uint32_t), (override));
+    MOCK_METHOD(std::optional<Stacktrace>, GetStacktraceFromId, (TraceId), (override));
 };
 
 } // namespace memhawk

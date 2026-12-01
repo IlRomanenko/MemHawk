@@ -6,6 +6,7 @@
 #include "owned_guards.h"
 #include "stacktrace.h"
 #include "thread_tracker.h"
+#include "trace_id.h"
 #include "trackers/stacktrace_tracker.h"
 #include "trackers/stacktrace_tracker_static.h"
 #include "writers/i_writer.h"
@@ -57,14 +58,17 @@ private:
         InnerStacktraceFinder(const InnerStacktraceFinder&) = delete;
         InnerStacktraceFinder& operator=(const InnerStacktraceFinder&) = delete;
 
-        std::optional<Stacktrace> GetStacktraceFromId(uint32_t traceId) override
+        std::optional<Stacktrace> GetStacktraceFromId(TraceId traceId) override
         {
-            auto trace = m_memhawk.m_btTracker.GetStacktraceFromId(traceId);
-            if (!trace)
+            if (traceId.IsInvalid())
             {
-                trace = m_memhawk.m_innerBtTracker.GetStacktraceFromId(traceId);
+                return {};
             }
-            return trace;
+            if (traceId.IsInternal())
+            {
+                return m_memhawk.m_innerBtTracker.GetStacktraceFromId(traceId);
+            }
+            return m_memhawk.m_btTracker.GetStacktraceFromId(traceId);
         }
 
     private:
@@ -83,7 +87,7 @@ private:
         enum class Operation
         {
             Alloc,
-            Free
+            Free,
         };
         AllocInfo info{0, 0};
         Operation op = Operation::Alloc;

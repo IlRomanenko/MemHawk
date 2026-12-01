@@ -246,11 +246,11 @@ void HeaptrackWriter::FlushData()
         const auto index = traceIt->second;
         if (summary.prev)
         {
-            WriteDeallocation(traceId);
+            WriteDeallocation(traceId.GetTraceId());
         }
         if (summary.current > 0)
         {
-            WriteAllocation(traceId, summary.current, index.value());
+            WriteAllocation(traceId.GetTraceId(), summary.current, index.value());
         }
         summary.prev = summary.current;
     }

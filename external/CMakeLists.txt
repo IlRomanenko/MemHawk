@@ -44,7 +44,7 @@ FetchContent_Declare(
     EXCLUDE_FROM_ALL
     SYSTEM
 )
-set(BOOST_INCLUDE_LIBRARIES container hana multi_index range algorithm circular_buffer concept_check)
+set(BOOST_INCLUDE_LIBRARIES container hana multi_index range algorithm circular_buffer concept_check random)
 FetchContent_MakeAvailable(Boost)
 
 message(NOTICE "Enabling `zstd` dependency")

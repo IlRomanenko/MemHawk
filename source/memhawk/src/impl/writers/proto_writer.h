@@ -43,9 +43,9 @@ private:
     void WriteMessage(google::protobuf::MessageLite* message);
     void FillAllocSummary(proto::AllocSummary* protoSummary, const AllocSummary& summary);
     void FillProcessInfo(proto::ProcessInfo* info);
-    void FillChangedSummary(uint32_t traceId, proto::TracedAllocSummary* tracedSummary);
+    void FillChangedSummary(TraceId traceId, proto::TracedAllocSummary* tracedSummary);
 
-    void AddStacktrace(uint32_t traceId, proto::Snapshot* snapshot);
+    void AddStacktrace(TraceId traceId, proto::Snapshot* snapshot);
 
 private:
     ProtobufWriterConfig m_cfg;
@@ -59,9 +59,9 @@ private:
 
     AllocSummary m_total;
 
-    absl::btree_map<uint32_t, AllocSummary> m_localSummaries; // use btree instead of hashmap in order to save space
-    absl::flat_hash_set<uint32_t> m_changedSummaries;
-    absl::flat_hash_set<uint32_t> m_writtenTraces;
+    absl::btree_map<TraceId, AllocSummary> m_localSummaries; // use btree instead of hashmap in order to save space
+    absl::flat_hash_set<TraceId> m_changedSummaries;
+    absl::flat_hash_set<TraceId> m_writtenTraces;
     absl::flat_hash_map<uint64_t, uint32_t> m_ptrMap;
 
     bool m_updateModules{true};

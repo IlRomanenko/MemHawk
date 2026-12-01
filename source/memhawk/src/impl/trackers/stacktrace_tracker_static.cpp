@@ -4,6 +4,7 @@
 #include "config.h"
 #include "logging.h"
 #include "stacktrace.h"
+#include "trace_id.h"
 
 #include <absl/base/internal/spinlock.h>
 #include <absl/types/span.h>
@@ -19,12 +20,6 @@
 
 namespace memhawk
 {
-
-
-bool IsFixedTrackerId(uint32_t traceId)
-{
-    return traceId & StaticStacktraceTracker::FixedTrackerIdFlag;
-}
 
 StaticStacktraceTracker::StaticStacktraceTracker(StacktraceTrackerConfig cfg) : m_cfg{std::move(cfg)}
 {
@@ -65,7 +60,7 @@ size_t StaticStacktraceTracker::GetStorageSize()
     return m_storageSize;
 }
 
-uint32_t StaticStacktraceTracker::InsertStacktrace(const Stacktrace& trace)
+TraceId StaticStacktraceTracker::InsertStacktrace(const Stacktrace& trace)
 {
     const absl::base_internal::SpinLockHolder lock(&m_mt);
     auto span = trace.GetTrace();
@@ -74,7 +69,7 @@ uint32_t StaticStacktraceTracker::InsertStacktrace(const Stacktrace& trace)
         span = span.subspan(0, MaxStacktraceLength);
     }
     const auto traceId = InsertStacktraceUnlocked(span);
-    return traceId ^ FixedTrackerIdFlag;
+    return TraceId{traceId, TraceId::InternalTag{}};
 }
 
 bool StaticStacktraceTracker::TraceElement::operator==(const TraceElement& rhs) const
@@ -113,27 +108,26 @@ uint32_t StaticStacktraceTracker::InsertStacktraceUnlocked(absl::Span<void* cons
         }
         else
         {
-            // todo: refactor
-            return UnknownTraceId ^ FixedTrackerIdFlag;
+            return UnknownTraceId;
         }
     }
 
     return std::distance(elementsSpan.begin(), curIt);
 }
 
-std::optional<Stacktrace> StaticStacktraceTracker::GetStacktraceFromId(uint32_t traceId)
+std::optional<Stacktrace> StaticStacktraceTracker::GetStacktraceFromId(TraceId traceId)
 {
     const absl::base_internal::SpinLockHolder lock(&m_mt);
-    if (!IsFixedTrackerId(traceId))
+    if (!traceId.IsInternal() || traceId.IsInvalid())
     {
         return {};
     }
-    traceId ^= FixedTrackerIdFlag;
-    if (traceId >= m_size)
+    const auto value = traceId.GetTraceId(TraceId::InternalTag{});
+    if (value >= m_size)
     {
         return {};
     }
-    return GetStacktrace(traceId);
+    return GetStacktrace(value);
 }
 
 Stacktrace StaticStacktraceTracker::GetStacktrace(uint32_t traceId)

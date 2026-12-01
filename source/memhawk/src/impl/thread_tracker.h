@@ -2,10 +2,12 @@
 
 
 #include "alloc_info.h"
+#include "alloc_summary.h"
 #include "i_stacktrace_tracker.h"
 #include "lru_cache.h"
 #include "spinlock.h"
 #include "stacktrace.h"
+#include "trace_id.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
@@ -16,7 +18,7 @@
 namespace memhawk
 {
 
-using SummariesMap = absl::flat_hash_map<uint32_t, AllocSummary>;
+using SummariesMap = absl::flat_hash_map<TraceId, AllocSummary>;
 
 class ThreadTracker
 {
@@ -80,7 +82,7 @@ private:
     AllocSummary m_total;
 
     // Stacktrace -> StacktraceId
-    LruCache<CompressedStacktrace, uint32_t> m_lruStacktraces;
+    LruCache<CompressedStacktrace, TraceId> m_lruStacktraces;
     CompressedStacktrace m_localCompressed; // local element to reduce allocations
 
     // StacktraceId -> AllocSummary

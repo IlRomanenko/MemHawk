@@ -1,8 +1,10 @@
 #pragma once
 
 #include "alloc_info.h"
+#include "alloc_summary.h"
 #include "config.h"
 #include "i_writer.h"
+#include "trace_id.h"
 
 #include <boost/multi_index/hashed_index.hpp>
 #include <boost/multi_index/indexed_by.hpp>
@@ -34,10 +36,10 @@ public:
 private:
     struct IndexValue
     {
-        uint32_t traceId{};
+        TraceId traceId;
         mutable AllocSummary summary;
 
-        constexpr explicit IndexValue(uint32_t id) : traceId{id}
+        constexpr explicit IndexValue(TraceId id) : traceId{id}
         {
         }
 
@@ -46,7 +48,7 @@ private:
             return summary.size;
         }
 
-        constexpr uint64_t TotalCount() const
+        constexpr sampling::ScaledUInt64 TotalCount() const
         {
             return summary.totalCount;
         }
@@ -61,7 +63,7 @@ private:
         bmi::indexed_by<
             bmi::hashed_unique<
                 bmi::tag<ByTraceId>,
-                bmi::member<IndexValue, uint32_t, &IndexValue::traceId>
+                bmi::member<IndexValue, TraceId, &IndexValue::traceId>
             >,
             bmi::ordered_non_unique<
                 bmi::tag<ByTotalSize>,
@@ -70,17 +72,17 @@ private:
             >,
             bmi::ordered_non_unique<
                 bmi::tag<ByTotalCount>,
-                bmi::const_mem_fun<IndexValue, uint64_t, &IndexValue::TotalCount>,
+                bmi::const_mem_fun<IndexValue, sampling::ScaledUInt64, &IndexValue::TotalCount>,
                 std::greater<>
             >
         >
     >;
     // clang-format on
 
-    void AccountSummary(Index& index, AllocSummary& total, uint32_t traceId, const AllocSummary& summary);
+    void AccountSummary(Index& index, AllocSummary& total, TraceId traceId, const AllocSummary& summary);
 
     void DumpIndex(const Index& index, const TextWriterIndexConfig& cfg, std::stringstream& str,
-                   absl::flat_hash_set<uint32_t>& newStacktraces);
+                   absl::flat_hash_set<TraceId>& newStacktraces);
 
 private:
     TextWriterConfig m_cfg;
@@ -89,7 +91,7 @@ private:
     std::ofstream m_summaryFile;
     std::ofstream m_stacktracesFile;
 
-    absl::flat_hash_set<uint32_t> m_writtenStacktraces;
+    absl::flat_hash_set<TraceId> m_writtenStacktraces;
     size_t m_updatedTraces{};
 
     AllocSummary m_total;

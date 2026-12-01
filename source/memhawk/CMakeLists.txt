@@ -27,6 +27,7 @@ PUBLIC
     Boost::container
     Boost::hana
     Boost::multi_index
+    Boost::random
     xxHash::xxhash
     libunwind::libunwind
     fmt::fmt

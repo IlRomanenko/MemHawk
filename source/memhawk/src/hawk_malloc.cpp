@@ -4,15 +4,16 @@
 #include "impl/alloc_info.h"
 #include "impl/checked_math.h"
 #include "impl/config.h"
-#include "impl/i_stacktrace_tracker.h"
 #include "impl/logging.h"
 #include "impl/macros.h"
 #include "impl/memhawk.h"
+#include "impl/sampling.h"
 #include "impl/stacktrace.h"
 #include "impl/writers/factory.h"
 #include "overrides-libc.h" // IWYU pragma: export
 #include "overrides.h"
 #include "recursion_guard.h"
+#include "trace_id.h"
 
 #include <absl/base/attributes.h>
 #include <absl/base/internal/direct_mmap.h>
@@ -205,6 +206,7 @@ __attribute__((__constructor__)) void init_memhawk()
     {
         logging::LogInit(*cfg.Logging);
         gl_unwind = *cfg.Unwind;
+        sampling::Configure(*cfg.Sampling);
 
         LogStartInfo();
         gl_memhawk = new MemHawk(*cfg.MemHawk, std::make_unique<writers::WritersFactory>());
@@ -241,41 +243,16 @@ __attribute__((__destructor__)) void deinit_memhawk()
 
 }; // namespace hooks
 
-constexpr size_t AdditionalSize = sizeof(AllocInfo);
+constexpr size_t AdditionalSize = sizeof(SkippableAllocInfo);
 // Ensure that we won't ruin malloc invariant
-static_assert(alignof(max_align_t) == sizeof(AllocInfo));
+static_assert(alignof(max_align_t) == sizeof(SkippableAllocInfo));
 
-ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackAllocation(void* userPtr, size_t userSize, uint32_t offset)
+ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackDeallocation(const SkippableAllocInfo& info)
 {
-    auto* infoLocation = reinterpret_cast<char*>(userPtr) - AdditionalSize;
-    AllocInfo* info = new (infoLocation) AllocInfo{userSize, offset};
-    LogTrace("result: ", userPtr);
-
-    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    if (info.IsSkipped())
     {
-        RecursiveStacktrace stacktrace(*hooks::gl_unwind.TrackDepth, *hooks::gl_unwind.UseAbslStacktraces);
-        auto& trace = stacktrace.GetStacktrace();
-        memhawk->TrackAlloc(*info, trace, stacktrace.IsExternal());
+        return;
     }
-}
-
-ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackReallocation(void* userPtr, size_t userSize, uint32_t offset,
-                                                    const AllocInfo& prev)
-{
-    auto* infoLocation = reinterpret_cast<char*>(userPtr) - AdditionalSize;
-    AllocInfo* info = new (infoLocation) AllocInfo{userSize, offset};
-    LogTrace("result: ", userPtr);
-
-    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
-    {
-        RecursiveStacktrace stacktrace(*hooks::gl_unwind.TrackDepth, *hooks::gl_unwind.UseAbslStacktraces);
-        auto& trace = stacktrace.GetStacktrace();
-        memhawk->TrackRealloc(prev, *info, trace, stacktrace.IsExternal());
-    }
-}
-
-ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackDeallocation(const AllocInfo& info)
-{
     if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
     {
 #ifdef MEMHAWK_SELF_PROFILING
@@ -286,6 +263,55 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackDeallocation(const AllocInfo& info)
         const auto isExternal = guard.IsFirst();
 #endif
         memhawk->TrackDealloc(info, isExternal);
+    }
+}
+
+ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackAllocation(void* userPtr, size_t userSize, uint32_t offset)
+{
+    auto* infoLocation = reinterpret_cast<char*>(userPtr) - AdditionalSize;
+    SkippableAllocInfo* info = new (infoLocation) SkippableAllocInfo{userSize, offset};
+    LogTrace("result: ", userPtr);
+
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        bool isSampled = sampling::ThreadSampler::sampler.IsSelected(userSize);
+        if (!isSampled)
+        {
+            info->SetSkipped();
+            return;
+        }
+        RecursiveStacktrace stacktrace(*hooks::gl_unwind.TrackDepth, *hooks::gl_unwind.UseAbslStacktraces);
+        auto& trace = stacktrace.GetStacktrace();
+        memhawk->TrackAlloc(*info, trace, stacktrace.IsExternal());
+    }
+}
+
+ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackReallocation(void* userPtr, size_t userSize, uint32_t offset,
+                                                    const SkippableAllocInfo& prev)
+{
+    auto* infoLocation = reinterpret_cast<char*>(userPtr) - AdditionalSize;
+    SkippableAllocInfo* info = new (infoLocation) SkippableAllocInfo{userSize, offset};
+    LogTrace("result: ", userPtr);
+
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        bool isSampled = sampling::ThreadSampler::sampler.IsSelected(userSize);
+        if (!isSampled)
+        {
+            info->SetSkipped();
+            TrackDeallocation(prev);
+            return;
+        }
+        RecursiveStacktrace stacktrace(*hooks::gl_unwind.TrackDepth, *hooks::gl_unwind.UseAbslStacktraces);
+        auto& trace = stacktrace.GetStacktrace();
+        if (prev.IsSkipped())
+        {
+            memhawk->TrackAlloc(*info, trace, stacktrace.IsExternal());
+        }
+        else
+        {
+            memhawk->TrackRealloc(prev, *info, trace, stacktrace.IsExternal());
+        }
     }
 }
 
@@ -302,8 +328,8 @@ void* mmap_malloc(size_t size)
         return nullptr;
     }
 
-    auto* info = new (ptr) AllocInfo{size, AdditionalSize};
-    info->traceId = InvalidTraceId;
+    auto* info = new (ptr) SkippableAllocInfo{size, AdditionalSize};
+    info->traceId = TraceId::Invalid();
     return static_cast<char*>(ptr) + AdditionalSize;
 }
 
@@ -346,12 +372,13 @@ void* mmap_alloc_aligned(size_t size, size_t alignment)
     }
 
     auto* userPtr = static_cast<char*>(basePtr) + offset;
-    auto* info = new (userPtr - AdditionalSize) AllocInfo{*mappingSize - offset, static_cast<uint32_t>(offset)};
-    info->traceId = InvalidTraceId;
+    auto* info =
+        new (userPtr - AdditionalSize) SkippableAllocInfo{*mappingSize - offset, static_cast<uint32_t>(offset)};
+    info->traceId = TraceId::Invalid();
     return userPtr;
 }
 
-void mmap_free(void* base, const AllocInfo& info)
+void mmap_free(void* base, const SkippableAllocInfo& info)
 {
     const auto mappingSize = info.offset + info.size;
     absl::base_internal::DirectMunmap(base, mappingSize);
@@ -363,7 +390,8 @@ void* mmap_realloc(void* ptr, size_t size)
     {
         return mmap_malloc(size);
     }
-    const AllocInfo* info = reinterpret_cast<AllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
+    const SkippableAllocInfo* info =
+        reinterpret_cast<SkippableAllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
     auto origPtr = reinterpret_cast<char*>(ptr) - info->offset;
 
     if (!size)
@@ -526,11 +554,12 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void* hawk_realloc(void* ptr, size_t size)
         return nullptr;
     }
 
-    const AllocInfo prev = *reinterpret_cast<AllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
+    const SkippableAllocInfo prev =
+        *reinterpret_cast<SkippableAllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
     auto origPtr = reinterpret_cast<char*>(ptr) - prev.offset;
 
     // check if pointer was allocated during statics initialisation
-    if (unlikely(prev.traceId == InvalidTraceId))
+    if (unlikely(prev.traceId.IsInvalid()))
     {
         // account realloc by malloc, launder pointer
         void* clearPtr = hawk_malloc(size);
@@ -584,6 +613,10 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void* hawk_pvalloc(size_t size)
         abort();
     }
     const auto szPageSize = static_cast<size_t>(pageSize);
+    if (size == 0)
+    {
+        size = szPageSize;
+    }
     // rounds the size of the allocation up to the next multiple of the system page size
     const auto totalSize = CheckedAlignUp(size, szPageSize);
     RETURN_ENOMEM_ON_FAILURE(totalSize);
@@ -598,11 +631,12 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void hawk_free(void* ptr)
     {
         return;
     }
-    const AllocInfo* info = reinterpret_cast<AllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
+    const SkippableAllocInfo* info =
+        reinterpret_cast<SkippableAllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
     ptr = reinterpret_cast<char*>(ptr) - info->offset;
 
     // check if pointer was allocated during statics initialisation
-    if (unlikely(info->traceId == InvalidTraceId))
+    if (unlikely(info->traceId.IsInvalid()))
     {
         mmap_free(ptr, *info);
         return;
@@ -630,7 +664,8 @@ size_t hawk_malloc_usable_size(void* ptr)
     {
         return 0;
     }
-    const AllocInfo* info = reinterpret_cast<AllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
+    const SkippableAllocInfo* info =
+        reinterpret_cast<SkippableAllocInfo*>(reinterpret_cast<char*>(ptr) - AdditionalSize);
     return info->size;
 }
 

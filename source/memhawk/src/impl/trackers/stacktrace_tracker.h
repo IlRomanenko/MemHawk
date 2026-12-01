@@ -26,8 +26,8 @@ public:
 
     void PostponedConstruct();
 
-    uint32_t InsertStacktrace(const Stacktrace& trace) override;
-    std::optional<Stacktrace> GetStacktraceFromId(uint32_t traceId) override;
+    TraceId InsertStacktrace(const Stacktrace& trace) override;
+    std::optional<Stacktrace> GetStacktraceFromId(TraceId traceId) override;
 
     size_t StacktracesCount() override;
 

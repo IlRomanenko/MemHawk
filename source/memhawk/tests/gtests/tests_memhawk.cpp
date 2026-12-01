@@ -1,4 +1,5 @@
 #include "alloc_info.h"
+#include "alloc_summary.h"
 #include "config.h"
 #include "memhawk.h"
 #include "mock.h"
@@ -143,8 +144,8 @@ TEST_F(MemHawkFixture, AccountAllocs_ExpectOk)
     EXPECT_EQ(m_summaries.size(), 1);
     for (const auto& [_, summary] : m_summaries)
     {
-        EXPECT_EQ(summary.active, TotalAllocations);
-        EXPECT_EQ(summary.totalCount, TotalAllocations);
+        EXPECT_EQ(summary.active, sampling::ScaledInt64::FromScaledRaw(TotalAllocations));
+        EXPECT_EQ(summary.totalCount, sampling::ScaledUInt64::FromScaledRaw(TotalAllocations));
         EXPECT_EQ(summary.size, ExpectedSize);
         EXPECT_EQ(summary.overhead, Offset * TotalAllocations);
         EXPECT_EQ(summary.totalBytes, ExpectedSize);
@@ -180,12 +181,12 @@ TEST_F(MemHawkFixture, AccountDeallocs_ExpectOk)
     EXPECT_EQ(m_summaries.size(), 1);
     for (const auto& [_, summary] : m_summaries)
     {
-        EXPECT_EQ(summary.active, -TotalAllocations);
+        EXPECT_EQ(summary.active, sampling::ScaledInt64::FromScaledRaw(-TotalAllocations));
         EXPECT_EQ(summary.size, ExpectedSize);
         EXPECT_EQ(summary.overhead, -Offset * TotalAllocations);
 
         // below fields are updated only by TrackAlloc
-        EXPECT_EQ(summary.totalCount, 0);
+        EXPECT_EQ(summary.totalCount, sampling::ScaledUInt64::FromScaledRaw(0));
         EXPECT_EQ(summary.totalBytes, 0);
     }
 }
@@ -221,12 +222,12 @@ TEST_F(MemHawkFixture, AllocsAndDeallocs_ExpectOk)
     EXPECT_EQ(m_summaries.size(), 1);
     for (const auto& [_, summary] : m_summaries)
     {
-        EXPECT_EQ(summary.active, 0);
+        EXPECT_EQ(summary.active, sampling::ScaledInt64::FromScaledRaw(0));
         EXPECT_EQ(summary.size, 0);
         EXPECT_EQ(summary.overhead, 0);
 
         // below fields are updated only by TrackAlloc
-        EXPECT_EQ(summary.totalCount, TotalAllocations);
+        EXPECT_EQ(summary.totalCount, sampling::ScaledUInt64::FromScaledRaw(TotalAllocations));
         EXPECT_EQ(summary.totalBytes, TotalAllocations * AllocationSize);
     }
 }
@@ -266,12 +267,12 @@ TEST_F(MemHawkFixture, Reallocs_ExpectOk)
     EXPECT_EQ(m_summaries.size(), 1);
     for (const auto& [_, summary] : m_summaries)
     {
-        EXPECT_EQ(summary.active, 0);
+        EXPECT_EQ(summary.active, sampling::ScaledInt64::FromScaledRaw(0));
         EXPECT_EQ(summary.size, 0);
         EXPECT_EQ(summary.overhead, 0);
 
         // below fields are updated by TrackAlloc and TrackRealloc
-        EXPECT_EQ(summary.totalCount, TotalAllocations * 2);
+        EXPECT_EQ(summary.totalCount, sampling::ScaledUInt64::FromScaledRaw(TotalAllocations * 2));
         EXPECT_EQ(summary.totalBytes, TotalAllocations * (AllocationSize + ReallocationSize));
     }
 }
@@ -304,12 +305,12 @@ TEST_F(MemHawkFixture, AllocsDeallocsReallocs_FromMainThread_ExpectOk)
     EXPECT_EQ(m_summaries.size(), 1);
     for (const auto& [_, summary] : m_summaries)
     {
-        EXPECT_EQ(summary.active, 0);
+        EXPECT_EQ(summary.active, sampling::ScaledInt64::FromScaledRaw(0));
         EXPECT_EQ(summary.size, 0);
         EXPECT_EQ(summary.overhead, 0);
 
         // below fields are updated by TrackAlloc and TrackRealloc
-        EXPECT_EQ(summary.totalCount, TestAllocations * 2);
+        EXPECT_EQ(summary.totalCount, sampling::ScaledUInt64::FromScaledRaw(TestAllocations * 2));
         EXPECT_EQ(summary.totalBytes, TestAllocations * (AllocationSize + ReallocationSize));
     }
 }

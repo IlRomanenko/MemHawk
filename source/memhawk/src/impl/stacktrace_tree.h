@@ -2,6 +2,7 @@
 
 #include "stacktrace.h"
 #include "tag_type.h"
+#include "trace_id.h"
 
 #include <absl/container/btree_map.h>
 #include <absl/container/flat_hash_map.h>
@@ -36,6 +37,11 @@ public:
             auto edgeIt = m_edges.find({nodeId, ptrValueId});
             if (edgeIt == m_edges.end())
             {
+                if (m_nodesCounter >= TraceId::OverflowTraceId)
+                {
+                    // return last existing node on the path
+                    return nodeId;
+                }
                 onNewNode(ptrValue, ptrValueId, nodeId);
                 edgeIt = m_edges.insert({{nodeId, ptrValueId}, NodeId{m_nodesCounter}}).first;
                 m_nodesCounter++;

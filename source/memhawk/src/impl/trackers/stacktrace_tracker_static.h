@@ -3,19 +3,17 @@
 #include "config.h"
 #include "i_stacktrace_tracker.h"
 #include "stacktrace.h"
+#include "trace_id.h"
 
 #include <absl/base/internal/spinlock.h>
 #include <absl/container/flat_hash_map.h>
 
 #include <array>
 #include <cstdint>
-#include <limits>
 #include <optional>
 
 namespace memhawk
 {
-
-bool IsFixedTrackerId(uint32_t traceId);
 
 class StaticStacktraceTracker : public IStacktraceTracker
 {
@@ -25,15 +23,14 @@ public:
     static constexpr size_t ElementsCount = 512;
     static constexpr size_t StorageSize = ElementsCount * MaxStacktraceLength * 2;
 
-    static constexpr uint32_t FixedTrackerIdFlag = 1UL << (std::numeric_limits<uint32_t>::digits - 1);
-    static constexpr const uint32_t UnknownTraceId = (ElementsCount + 1) ^ FixedTrackerIdFlag;
+    static constexpr uint32_t UnknownTraceId = ElementsCount + 1;
 
 public:
     explicit StaticStacktraceTracker(StacktraceTrackerConfig cfg);
     ~StaticStacktraceTracker() override;
 
-    uint32_t InsertStacktrace(const Stacktrace& trace) override;
-    std::optional<Stacktrace> GetStacktraceFromId(uint32_t traceId) override;
+    TraceId InsertStacktrace(const Stacktrace& trace) override;
+    std::optional<Stacktrace> GetStacktraceFromId(TraceId traceId) override;
 
     size_t StacktracesCount() override;
 

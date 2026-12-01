@@ -2,6 +2,7 @@
 
 #include "config/describe_struct.h"
 #include "config/parse_struct.h"
+#include "sampling.h"
 
 #include <absl/base/attributes.h>
 #include <boost/algorithm/string/finder.hpp>
@@ -50,6 +51,32 @@ void OnKey(const config::DescribeContext& ctx)
     PrintMessage("{} = {}", ctx.key, ctx.value);
 }
 
+bool ValidateConfig(const SamplingConfig& cfg)
+{
+    if (!*cfg.Enabled)
+    {
+        return true;
+    }
+    bool valid = true;
+    if (*cfg.BytesInterval <= sampling::MinSampleIntervalBytes)
+    {
+        PrintMessage("Can't set sampling interval lower or equal to: {}, disable sampling instead",
+                     sampling::MinSampleIntervalBytes);
+        valid = false;
+    }
+    if (*cfg.ScalingCoef < sampling::MinScalingCoef)
+    {
+        PrintMessage("Can't set scaling coefficient lower than: {}", sampling::MinScalingCoef);
+        valid = false;
+    }
+    if (*cfg.ScalingCoef > sampling::MaxScalingCoef)
+    {
+        PrintMessage("Can't set scaling coefficient larger than: {}", sampling::MaxScalingCoef);
+        valid = false;
+    }
+    return valid;
+}
+
 bool ValidateConfig(MainConfig& cfg)
 {
     bool valid = true;
@@ -70,6 +97,10 @@ bool ValidateConfig(MainConfig& cfg)
         PrintMessage("Can't set postponed size less than: {}", MinPostponedSize);
         *cfg.MemHawk->MaxPostponed = MinPostponedSize;
         valid = false;
+    }
+    if (*cfg.Sampling->Enabled)
+    {
+        valid &= ValidateConfig(*cfg.Sampling);
     }
     return valid;
 }

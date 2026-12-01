@@ -1,6 +1,7 @@
 
 #include "impl/stacktrace.h"
 #include "impl/trackers/stacktrace_tracker_static.h"
+#include "trace_id.h"
 
 #include <absl/types/span.h>
 #include <gtest/gtest.h>
@@ -10,9 +11,6 @@
 
 namespace memhawk::bit_packing
 {
-
-// todo: same flag is defined inside stacktrace_tracker_fixed_size
-constexpr uint32_t FixedTrackerIdFlag = 1UL << (std::numeric_limits<uint32_t>::digits - 1);
 
 class StaticStacktraceTrackerFixture : public testing::Test
 {
@@ -34,11 +32,6 @@ public:
         return absl::MakeConstSpan(reinterpret_cast<const uint64_t*>(trace.data()), trace.size());
     }
 
-    static uint32_t GetFixedSizeTraceId(uint32_t traceId)
-    {
-        return traceId ^ FixedTrackerIdFlag;
-    }
-
 protected:
     std::vector<uint32_t> m_data;
     std::unique_ptr<StaticStacktraceTracker> m_tracker;
@@ -51,8 +44,8 @@ TEST_F(StaticStacktraceTrackerFixture, AddTrace_ExpectFound)
         0x7514af7f7063, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
     };
     auto trace = SetUpStacktrace(testData);
-    const size_t traceId = m_tracker->InsertStacktrace(trace);
-    EXPECT_EQ(traceId, GetFixedSizeTraceId(0));
+    const auto traceId = m_tracker->InsertStacktrace(trace);
+    EXPECT_EQ(traceId, TraceId(0, TraceId::InternalTag{}));
     const auto foundTrace = m_tracker->GetStacktraceFromId(traceId);
     ASSERT_TRUE(foundTrace);
     EXPECT_EQ(ConvertStacktrace(foundTrace.value()), testData); // NOLINT(bugprone-unchecked-optional-access)
@@ -78,12 +71,12 @@ TEST_F(StaticStacktraceTrackerFixture, AddRandomTraces_ExpectAllFound)
         testData.emplace_back(trace); // copy trace
         auto stacktrace = SetUpStacktrace(trace);
         const auto traceId = m_tracker->InsertStacktrace(stacktrace);
-        EXPECT_EQ(traceId, GetFixedSizeTraceId(i));
+        EXPECT_EQ(traceId, TraceId(i, TraceId::InternalTag{}));
     }
 
     for (size_t i = 0; i < Count; i++)
     {
-        const auto foundTrace = m_tracker->GetStacktraceFromId(GetFixedSizeTraceId(i));
+        const auto foundTrace = m_tracker->GetStacktraceFromId(TraceId(i, TraceId::InternalTag{}));
         ASSERT_TRUE(foundTrace);
         EXPECT_EQ(ConvertStacktrace(foundTrace.value()), testData[i]); // NOLINT(bugprone-unchecked-optional-access)
     }

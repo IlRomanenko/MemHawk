@@ -146,10 +146,10 @@ MemHawk can also be linked into your application. In that case, it's recommended
 
 MemHawk's behavior can be controlled via the `MEMHAWK_OPTS` environment variable. Multiple options can be separated by a colon (`:`).
 
-Set `memhawk.sampling_interval_bytes=524288` to sample allocation stacks with a mean interval of 512 KiB of requested bytes. The default value of zero enables exact tracking.
+Set `sampling.enabled=1` to sample allocation stacks with a mean interval of 512 KiB of requested bytes instead of tracking every allocation; `sampling.bytes_interval` changes the interval. The default is exact tracking.
 
 ```sh
-MEMHAWK_OPTS=memhawk.sampling_interval_bytes=524288 LD_PRELOAD="/path/to/libmemhawk.so"./app
+MEMHAWK_OPTS=sampling.enabled=1 LD_PRELOAD="/path/to/libmemhawk.so" ./app
 ```
 
 To see a full list of available options and their default values, run:

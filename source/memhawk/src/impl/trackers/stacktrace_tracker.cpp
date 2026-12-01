@@ -4,6 +4,7 @@
 #include "logging.h"
 #include "stacktrace.h"
 #include "stacktrace_tree.h"
+#include "trace_id.h"
 
 #include <absl/base/internal/spinlock.h>
 #include <boost/range/adaptor/reversed.hpp>
@@ -66,7 +67,7 @@ StacktraceTracker::~StacktraceTracker()
     result.close();
 }
 
-uint32_t StacktraceTracker::InsertStacktrace(const Stacktrace& trace)
+TraceId StacktraceTracker::InsertStacktrace(const Stacktrace& trace)
 {
     const absl::base_internal::SpinLockHolder lock(&m_mt);
     const StacktraceTree::NodeId nodeId = m_storage->tree.index(
@@ -74,21 +75,22 @@ uint32_t StacktraceTracker::InsertStacktrace(const Stacktrace& trace)
             m_storage->nodes.push_back(TraceNode{.id = ptrId, .parent = parent.value()});
         });
     m_storage->leafsId.insert(nodeId.value());
-    return nodeId.value();
+    return TraceId{nodeId.value()};
 }
 
-std::optional<Stacktrace> StacktraceTracker::GetStacktraceFromId(uint32_t traceId)
+std::optional<Stacktrace> StacktraceTracker::GetStacktraceFromId(TraceId traceId)
 {
     const absl::base_internal::SpinLockHolder lock(&m_mt);
-    if (traceId >= m_storage->nodes.size())
+    if (traceId.IsInternal() || traceId.IsInvalid())
     {
         return {};
     }
-    if (!m_storage->leafsId.contains(traceId))
+    const auto value = traceId.GetTraceId();
+    if (!m_storage->leafsId.contains(value))
     {
         return {};
     }
-    return GetStacktrace(traceId);
+    return GetStacktrace(value);
 }
 
 Stacktrace StacktraceTracker::GetStacktrace(uint32_t traceId)

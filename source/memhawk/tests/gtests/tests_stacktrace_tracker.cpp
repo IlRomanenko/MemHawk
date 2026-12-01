@@ -2,6 +2,7 @@
 #include "impl/config.h"
 #include "impl/stacktrace.h"
 #include "impl/trackers/stacktrace_tracker.h"
+#include "trace_id.h"
 
 #include <absl/container/flat_hash_set.h>
 #include <absl/types/span.h>
@@ -46,8 +47,8 @@ TEST_F(StacktraceTrackerFixture, AddTrace_ExpectFound)
         0x7514af7f7063, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
     };
     auto trace = SetUpStacktrace(testData);
-    const size_t traceId = m_tracker->InsertStacktrace(trace);
-    EXPECT_NE(traceId, 0);
+    const auto traceId = m_tracker->InsertStacktrace(trace);
+    EXPECT_NE(traceId, TraceId{0});
     const auto foundTrace = m_tracker->GetStacktraceFromId(traceId);
     ASSERT_TRUE(foundTrace);
     EXPECT_EQ(ConvertStacktrace(foundTrace.value()), testData); // NOLINT(bugprone-unchecked-optional-access)
@@ -59,11 +60,11 @@ TEST_F(StacktraceTrackerFixture, AddTraceTwice_ExpectOneCopy)
         0x7514af7f7063, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
     };
     auto trace = SetUpStacktrace(testData);
-    const size_t traceId = m_tracker->InsertStacktrace(trace);
+    const auto traceId = m_tracker->InsertStacktrace(trace);
     trace = SetUpStacktrace(testData);
-    const size_t nextTraceId = m_tracker->InsertStacktrace(trace);
+    const auto nextTraceId = m_tracker->InsertStacktrace(trace);
 
-    EXPECT_NE(traceId, 0);
+    EXPECT_NE(traceId, TraceId{0});
     EXPECT_EQ(traceId, nextTraceId);
     const auto foundTrace = m_tracker->GetStacktraceFromId(traceId);
     ASSERT_TRUE(foundTrace);
@@ -81,13 +82,13 @@ TEST_F(StacktraceTrackerFixture, AddSimilarTraces_ExpectAllFound)
         auto trace = testData;
         trace[0] += i;
         auto stacktrace = SetUpStacktrace(trace);
-        const size_t traceId = m_tracker->InsertStacktrace(stacktrace);
-        EXPECT_EQ(traceId, 6 + i);
+        const auto traceId = m_tracker->InsertStacktrace(stacktrace);
+        EXPECT_EQ(traceId, TraceId{static_cast<uint32_t>(6 + i)});
     }
     // insert original trace one more time
     auto testDataStacktrace = SetUpStacktrace(testData);
-    const size_t traceId = m_tracker->InsertStacktrace(testDataStacktrace);
-    EXPECT_EQ(traceId, 6);
+    const auto traceId = m_tracker->InsertStacktrace(testDataStacktrace);
+    EXPECT_EQ(traceId, TraceId{6});
 }
 
 TEST_F(StacktraceTrackerFixture, AddRandomTracesWithSimilarSuffix_ExpectAllFound)
@@ -104,7 +105,7 @@ TEST_F(StacktraceTrackerFixture, AddRandomTracesWithSimilarSuffix_ExpectAllFound
     }
 
     std::vector<std::vector<uint64_t>> testData;
-    std::vector<uint32_t> savedTraceId;
+    std::vector<TraceId> savedTraceId;
 
     std::uniform_int_distribution<> lenDist(1, 10);
 
@@ -119,11 +120,11 @@ TEST_F(StacktraceTrackerFixture, AddRandomTracesWithSimilarSuffix_ExpectAllFound
         testData.emplace_back(trace); // copy trace
         auto stacktrace = SetUpStacktrace(trace);
         const auto traceId = m_tracker->InsertStacktrace(stacktrace);
-        EXPECT_NE(traceId, 0);
+        EXPECT_NE(traceId, TraceId{0});
         savedTraceId.push_back(traceId);
     }
 
-    const absl::flat_hash_set<uint32_t> savedSet(savedTraceId.begin(), savedTraceId.end());
+    const absl::flat_hash_set<TraceId> savedSet(savedTraceId.begin(), savedTraceId.end());
     EXPECT_EQ(savedSet.size(), savedTraceId.size());
 
     for (size_t i = 0; i < Count; i++)
@@ -140,7 +141,7 @@ TEST_F(StacktraceTrackerFixture, AddRandomTraces_ExpectAllFound)
 {
     constexpr size_t Count = 4096;
     std::vector<std::vector<uint64_t>> testData;
-    std::vector<uint32_t> savedTraceId;
+    std::vector<TraceId> savedTraceId;
 
     std::mt19937_64 rng(42); // NOLINT(bugprone-random-generator-seed)
     std::uniform_int_distribution<> dist;
@@ -158,11 +159,11 @@ TEST_F(StacktraceTrackerFixture, AddRandomTraces_ExpectAllFound)
 
         auto stacktrace = SetUpStacktrace(trace);
         const auto traceId = m_tracker->InsertStacktrace(stacktrace);
-        EXPECT_NE(traceId, 0);
+        EXPECT_NE(traceId, TraceId{0});
         savedTraceId.push_back(traceId);
     }
 
-    const absl::flat_hash_set<uint32_t> savedSet(savedTraceId.begin(), savedTraceId.end());
+    const absl::flat_hash_set<TraceId> savedSet(savedTraceId.begin(), savedTraceId.end());
     EXPECT_EQ(savedSet.size(), savedTraceId.size());
 
     for (size_t i = 0; i < Count; i++)

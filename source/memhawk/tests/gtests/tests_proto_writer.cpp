@@ -26,9 +26,9 @@ namespace memhawk
 {
 namespace
 {
-constexpr const uint32_t TraceId1 = 1;
-constexpr const uint32_t TraceId2 = 2;
-constexpr const uint32_t TraceId3 = 3;
+constexpr const TraceId TraceId1{1};
+constexpr const TraceId TraceId2{2};
+constexpr const TraceId TraceId3{3};
 
 constexpr const AllocSummary Summary1{0, 1, 2, 3, 4};
 constexpr const AllocSummary Summary2{10, 11, 12, 13, 14};

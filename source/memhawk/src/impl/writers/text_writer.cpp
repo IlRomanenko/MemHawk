@@ -1,15 +1,15 @@
 #include "text_writer.h"
 
-#include "alloc_info.h"
+#include "alloc_summary.h"
 #include "config.h"
 #include "logging.h"
+#include "sampling.h"
 #include "stacktrace.h"
-#include "trackers/stacktrace_tracker_static.h"
+#include "trace_id.h"
 
 #include <boost/range/iterator_range.hpp>
 #include <fmt/format.h>
 
-#include <cstdint>
 #include <ostream>
 #include <sstream>
 
@@ -25,11 +25,13 @@ std::string ToString(const AllocSummary& summary)
 {
     const auto totalMb = static_cast<double>(summary.size) / 1024 / 1024;
     const auto overheadMb = static_cast<double>(summary.overhead) / 1024 / 1024;
-    const auto averageBytes =
-        summary.active == 0 ? 0.0 : static_cast<double>(summary.size) / static_cast<double>(summary.active);
+    const auto active = summary.active.Rounded();
+    const auto totalCount = summary.totalCount.Rounded();
+
+    const auto averageBytes = active == 0 ? 0.0 : static_cast<double>(summary.size) / summary.active.Estimate();
     return fmt::format(
         "size: {:>9.3f} mb, active: {:>12}, total: {:>12}, average: {:>12.3f} bytes, overhead: {:>9.3f} mb", totalMb,
-        summary.active, summary.totalCount, averageBytes, overheadMb);
+        active, totalCount, averageBytes, overheadMb);
 }
 
 } // namespace
@@ -52,7 +54,7 @@ void TextWriter::UpdateModules()
 {
 }
 
-void TextWriter::AccountSummary(Index& index, AllocSummary& total, uint32_t traceId, const AllocSummary& summary)
+void TextWriter::AccountSummary(Index& index, AllocSummary& total, TraceId traceId, const AllocSummary& summary)
 {
     total += summary;
     auto& byTraceIdIndex = index.template get<ByTraceId>();
@@ -71,7 +73,7 @@ void TextWriter::AccountSnapshot(const SummariesMap& summaries, const AllocSumma
 
     for (const auto& [traceId, summary] : summaries)
     {
-        const auto isinternal = IsFixedTrackerId(traceId);
+        const auto isinternal = traceId.IsInternal();
         auto& index = isinternal ? m_internalAllocsIndex : m_externalAllocsIndex;
         auto& summaryTotal = isinternal ? m_internalAllocsSummary : m_externalAllocsSummary;
         AccountSummary(index, summaryTotal, traceId, summary);
@@ -79,7 +81,7 @@ void TextWriter::AccountSnapshot(const SummariesMap& summaries, const AllocSumma
 }
 
 void TextWriter::DumpIndex(const Index& index, const TextWriterIndexConfig& cfg, std::stringstream& str,
-                           absl::flat_hash_set<uint32_t>& newStacktraces)
+                           absl::flat_hash_set<TraceId>& newStacktraces)
 {
     if (!*cfg.Enabled)
     {
@@ -96,7 +98,7 @@ void TextWriter::DumpIndex(const Index& index, const TextWriterIndexConfig& cfg,
     str << "ByActiveSize" << "\n";
     for (const auto& value : bySizeRange)
     {
-        if (value.summary.active == 0)
+        if (value.summary.active == sampling::ScaledInt64::FromScaledRaw(0))
         {
             continue;
         }
@@ -105,7 +107,7 @@ void TextWriter::DumpIndex(const Index& index, const TextWriterIndexConfig& cfg,
         {
             newStacktraces.insert(value.traceId);
         }
-        str << fmt::format("TraceId: {:>9}, {}\n", value.traceId, ToString(value.summary));
+        str << fmt::format("TraceId: {:>9}, {}\n", value.traceId.GetTraceId(), ToString(value.summary));
     }
     str << "\n";
     str << "ByTotalCount" << "\n";
@@ -116,13 +118,13 @@ void TextWriter::DumpIndex(const Index& index, const TextWriterIndexConfig& cfg,
         {
             newStacktraces.insert(value.traceId);
         }
-        str << fmt::format("TraceId: {:>9}, {}\n", value.traceId, ToString(value.summary));
+        str << fmt::format("TraceId: {:>9}, {}\n", value.traceId.GetTraceId(), ToString(value.summary));
     }
 }
 
 void TextWriter::FlushData()
 {
-    absl::flat_hash_set<uint32_t> newStacktraces;
+    absl::flat_hash_set<TraceId> newStacktraces;
 
     std::stringstream str;
     str << absl::FormatTime(absl::Now()) << "\n";
@@ -146,12 +148,12 @@ void TextWriter::FlushData()
 
         if (!trace.has_value())
         {
-            LogWarning("Missing stacktrace: ", traceId);
+            LogWarning("Missing stacktrace: ", traceId.GetTraceId());
             continue;
         }
 
         auto traceStr = trace.value().Describe();
-        m_stacktracesFile << fmt::format("TraceId: {}\n{}\n", traceId, traceStr) << std::endl;
+        m_stacktracesFile << fmt::format("TraceId: {}\n{}\n", traceId.GetTraceId(), traceStr) << std::endl;
     }
     m_stacktracesFile.flush();
     m_summaryFile.flush();

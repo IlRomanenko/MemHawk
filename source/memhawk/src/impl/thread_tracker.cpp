@@ -1,12 +1,12 @@
 #include "thread_tracker.h"
 
 #include "alloc_info.h"
+#include "alloc_summary.h"
 #include "logging.h"
 #include "stacktrace.h"
 
 namespace memhawk
 {
-
 
 ThreadTracker::LockedTracker ThreadTracker::LockTracker()
 {
@@ -60,28 +60,20 @@ void ThreadTracker::LockedTracker::TrackAlloc(const AllocInfo& info)
 {
     m_tracker.m_totalAllocs++;
 
-    auto summaryIt = m_tracker.m_allocSummaries.find(info.traceId);
-    if (summaryIt == m_tracker.m_allocSummaries.end())
-    {
-        summaryIt = m_tracker.m_allocSummaries.insert({info.traceId, AllocSummary{}}).first;
-    }
-    auto& stats = summaryIt->second;
-    stats += info;
-    m_tracker.m_total += info;
+    auto& stats = m_tracker.m_allocSummaries[info.traceId];
+    const auto scaled = ScaledAllocInfo{info};
+    stats += scaled;
+    m_tracker.m_total += scaled;
 }
 
 void ThreadTracker::LockedTracker::TrackDealloc(const AllocInfo& info)
 {
     m_tracker.m_totalDeallocs++;
 
-    auto summaryIt = m_tracker.m_allocSummaries.find(info.traceId);
-    if (summaryIt == m_tracker.m_allocSummaries.end())
-    {
-        summaryIt = m_tracker.m_allocSummaries.insert({info.traceId, AllocSummary{}}).first;
-    }
-    auto& stats = summaryIt->second;
-    stats -= info;
-    m_tracker.m_total -= info;
+    auto& stats = m_tracker.m_allocSummaries[info.traceId];
+    const auto scaled = ScaledAllocInfo{info};
+    stats -= scaled;
+    m_tracker.m_total -= scaled;
 }
 
 void ThreadTracker::LockedTracker::ConsumeDiff(SummariesMap& summaries, AllocSummary& total)
