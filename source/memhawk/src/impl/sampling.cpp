@@ -29,7 +29,8 @@ inline static Config gl_config{};
 
 void Configure(const SamplingConfig& cfg)
 {
-    if (!*cfg.Enabled)
+    // disabled sampling or sampling each bytes is equal to exact profiling
+    if (!*cfg.Enabled || *cfg.BytesInterval <= MinSampleIntervalBytes)
     {
         gl_config.scalingCoef = 1;
         gl_config.sampleIntervalBytes = 0;
@@ -42,16 +43,26 @@ void Configure(const SamplingConfig& cfg)
 
     gl_config.scalingCoef = *cfg.ScalingCoef;
     gl_config.sampleIntervalBytes = *cfg.BytesInterval;
-    if (gl_config.sampleIntervalBytes <= MinSampleIntervalBytes)
+    gl_config.samplingProbability = 1.0 / gl_config.sampleIntervalBytes;
+    gl_config.logMissProbability = std::log1p(-gl_config.samplingProbability);
+}
+
+ABSL_ATTRIBUTE_ALWAYS_INLINE bool IsEnabled()
+{
+    return gl_config.sampleIntervalBytes > MinSampleIntervalBytes;
+}
+
+ABSL_ATTRIBUTE_ALWAYS_INLINE double Weight(uint64_t size)
+{
+    if (!IsEnabled())
     {
-        gl_config.samplingProbability = 1;
-        gl_config.logMissProbability = 0;
+        return 1.0;
     }
-    else
-    {
-        gl_config.samplingProbability = 1.0 / gl_config.sampleIntervalBytes;
-        gl_config.logMissProbability = std::log1p(-gl_config.samplingProbability);
-    }
+    size = std::max(size, 1UL);
+    // e^{s * ln(1 - p)} - 1 = -1 + (1 - p)^{s}
+    const auto value = std::expm1(static_cast<double>(size) * gl_config.logMissProbability);
+    // 1 / (1 - (1 - p)^{s})
+    return -1.0 / value;
 }
 
 uint64_t GetSeed()
@@ -78,7 +89,7 @@ void GeometricDistributionSampler::Initialize(uint64_t seed)
 
 bool GeometricDistributionSampler::IsSelected(uint64_t size)
 {
-    if (gl_config.sampleIntervalBytes <= MinSampleIntervalBytes)
+    if (!IsEnabled())
     {
         return true;
     }
@@ -97,22 +108,9 @@ bool GeometricDistributionSampler::IsSelected(uint64_t size)
     return true;
 }
 
-double Weight(uint64_t size)
-{
-    size = std::max(size, 1UL);
-    if (gl_config.sampleIntervalBytes <= MinSampleIntervalBytes)
-    {
-        return 1.0;
-    }
-    // e^{s * ln(1 - p)} - 1 = -1 + (1 - p)^{s}
-    const auto value = std::expm1(static_cast<double>(size) * gl_config.logMissProbability);
-    // 1 / (1 - (1 - p)^{s})
-    return -1.0 / value;
-}
-
 uint64_t GeometricDistributionSampler::Next()
 {
-    if (gl_config.sampleIntervalBytes <= MinSampleIntervalBytes)
+    if (!IsEnabled())
     {
         return 0;
     }

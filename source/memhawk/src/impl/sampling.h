@@ -20,6 +20,8 @@ void Configure(const SamplingConfig& cfg);
 
 double Weight(uint64_t size);
 
+bool IsEnabled();
+
 // Configure should be called before creating Sampler
 class GeometricDistributionSampler
 {

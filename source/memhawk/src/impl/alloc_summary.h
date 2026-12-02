@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alloc_info.h"
+#include "macros.h"
 #include "sampling.h"
 
 #include <cstdint>
@@ -16,10 +17,18 @@ struct ScaledAllocInfo
 
     explicit ScaledAllocInfo(const AllocInfo& info)
     {
-        const auto weight = sampling::Weight(info.size);
-        size = static_cast<uint64_t>(std::round(static_cast<double>(info.size) * weight));
-        overhead = static_cast<uint64_t>(std::round(static_cast<double>(info.offset) * weight));
-        count = sampling::ScaledUInt64::FromEstimate(weight);
+        // optimize hot path for exact counter
+        if (unlikely(sampling::IsEnabled()))
+        {
+            const auto weight = sampling::Weight(info.size);
+            size = static_cast<uint64_t>(std::round(static_cast<double>(info.size) * weight));
+            overhead = static_cast<uint64_t>(std::round(static_cast<double>(info.offset) * weight));
+            count = sampling::ScaledUInt64::FromEstimate(weight);
+            return;
+        }
+        size = info.size;
+        overhead = info.offset;
+        count = sampling::ScaledUInt64::FromScaledRaw(1);
     }
 };
 
