@@ -20,6 +20,10 @@ add_profile_proto_test(handoff itest_profile_record)
 add_profile_proto_test(batch itest_profile_batch)
 add_itest_binary(itest_profile_sampling)
 add_profile_proto_test(sampling itest_profile_sampling)
+# The churned threads must keep one trace although the descriptor limit leaves room for
+# a few dozen descriptors: one trace that counts every allocation of every thread.
+add_itest_binary(itest_profile_thread_churn ../../contract/workloads/thread_churn.cpp)
+add_profile_proto_test(thread_churn itest_profile_thread_churn)
 
 # Check that a child that forks without exec leaves no text profile and that
 # the parent's text profile is intact.

@@ -103,7 +103,7 @@ ThreadSanitizer does not see the lock of the dynamic loader, so it cannot know t
 
 ## The heaptrack wrapper
 
-heaptrack's preload library alone ignores `HEAPTRACK_OUTPUT`: without its collector it writes one uncompressed text dump per process, `heaptrack.<pid>`, into the working directory at exit — about 290 MB for `rapid_threads`, less than 30 KB for the rest.
+heaptrack's preload library alone ignores `HEAPTRACK_OUTPUT`: without its collector it writes one uncompressed text dump per process, `heaptrack.<pid>`, into the working directory at exit — about 290 MB for `rapid_threads`, about 6 MB for `exit_call`, about 2 MB for `thread_churn`, and kilobytes for most others.
 `run_under_heaptrack.sh` gives every heaptrack run a directory of its own under the build tree, runs the binary from there, and removes the directory afterwards: after the run, and also when a `TERM`, `INT` or `HUP` signal reaches the wrapper while the run is going (the wrapper then ends the run and leaves with the status that signal gives).
 A timed-out run killed by CTest can leave files under `output/heaptrack/` because `SIGKILL` prevents cleanup.
 
@@ -204,6 +204,7 @@ The bodies are shared with `memhawk/`; that suite runs them under the profiler a
 - **`exit_call`** — eight detached threads allocate and clear lists, then `main` calls `exit()` directly: function-scope destructors do not run, and whatever a library finalizes through its library destructor must survive it.
 - **`not_joined_threads`** — eight detached threads that are never joined; `main` checks its neighbours and returns while they are running.
 - **`rapid_threads`** — 250 iterations of 32 joined threads each, stressing allocator-side thread bookkeeping under high churn.
+- **`thread_churn`** — 200 threads one after the other, each allocating 256 blocks of 64 bytes at one call site, under a soft descriptor limit of 64 that the workload sets before the first thread exists. At least half of that limit must be free before the first thread; otherwise the workload says so and fails. The first block of the first thread stays live and enters the ledger, so in the profiler-aware build its header is checked once the last thread is gone. At most 4 more descriptors may be open then than before: a library that keeps a descriptor for every thread that has exited fails here.
 - **`pvalloc_zero`** — keeps four page-aligned neighbours and 64 small blocks live, then checks that `pvalloc(0)` returns a page-aligned block with positive usable size.
 - **`cpp_new_handler`** — makes an impossible request through each C++ allocation form with a handler installed. Checks the handler call and the throwing or nothrow result against the host runtime's behavior.
 - **`fork_handlers`** — a needed library (`workloads/fork_handlers_lib.cpp`) registers atfork handlers in its constructor, so before a preloaded allocator's own: `prepare` allocates 70,000 bytes and checks them, `parent` and `child` check and release the block. Fifty forks; the child requires exactly one child run and no parent run, the parent the reverse. The child leaves through `exit()` on even rounds and `_exit()` on odd ones.

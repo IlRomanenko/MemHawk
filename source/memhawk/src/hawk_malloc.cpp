@@ -197,6 +197,15 @@ void LogStartInfo()
     LogTimezone();
 }
 
+void ConfigureLibunwind()
+{
+    // force libunwind to instantiate validation pipe while the process is single-threaded
+    // can be removed later after proper upstream fix
+    const volatile RecursiveStacktrace stacktrace(MinUnwindDepth, false);
+    // Do not optimize away
+    asm volatile("" : : "r,m"(stacktrace) : "memory"); // NOLINT(portability-no-assembler)
+}
+
 __attribute__((__constructor__)) void init_memhawk()
 {
     InitHooks();
@@ -209,6 +218,8 @@ __attribute__((__constructor__)) void init_memhawk()
         sampling::Configure(*cfg.Sampling);
 
         LogStartInfo();
+        ConfigureLibunwind();
+
         gl_memhawk = new MemHawk(*cfg.MemHawk, std::make_unique<writers::WritersFactory>());
         gl_memhawkReady = true;
 

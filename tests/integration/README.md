@@ -86,8 +86,8 @@ A shared body calls only the neutral ledger and asserts only what every correct 
 The neutral header calls two hooks, and defines them as no-ops unless the suite defined them before including it — that is how `memhawk/itest_support.h` adds the profiler's header checks to the same ledger without a second copy of it.
 The hooks, the ledger and the profiler layer are described in `contract/README.md` and `memhawk/README.md`.
 
-Twenty-one workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `pvalloc_zero`, `dlopen`, `dlopen_threads`, `threads_handoff`, `fork_cases`, `fork_process`, `fork_busy`, `fork_handlers`, `exit_order`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `tls_plugin`, `realloc_threads` and `selfcheck`.
-`memhawk/` adds the glibc binding check, the pre-init path, the bootstrap `realloc(p, 0)` check, the recorded profiles (text and protobuf, with and without sampling), the guard cases and `header` control of the selfcheck, and the linked binary, which runs the shared contract workload with the profiler linked in rather than preloaded.
+Twenty-two workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `pvalloc_zero`, `dlopen`, `dlopen_threads`, `threads_handoff`, `fork_cases`, `fork_process`, `fork_busy`, `fork_handlers`, `exit_order`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `tls_plugin`, `realloc_threads`, `thread_churn` and `selfcheck`.
+`memhawk/` adds the glibc binding check, the pre-init path, the bootstrap `realloc(p, 0)` check, the recorded profiles (text and protobuf, with and without sampling, and the thread churn under its descriptor limit), the guard cases and `header` control of the selfcheck, and the linked binary, which runs the shared contract workload with the profiler linked in rather than preloaded.
 
 ## Running
 

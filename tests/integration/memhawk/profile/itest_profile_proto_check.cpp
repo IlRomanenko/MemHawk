@@ -168,6 +168,41 @@ void CheckTraces(const Traces& traces, const char* report, const std::array<Summ
     ICHECK(!(ids >> marker), "unexpected field in the workload trace report");
 }
 
+// A ledger the workload prints for the traces it recorded: "<tag> trace count bytes active
+// liveBytes liveOverhead ...". Every trace's five counters must equal the final snapshot.
+void CheckLedger(const Traces& traces, const char* report, std::string_view tag, size_t minimum)
+{
+    std::istringstream records(report);
+    std::string found;
+    ICHECK(records >> found && found == tag, "missing workload ledger");
+    std::unordered_set<uint32_t> seen;
+    while (records >> std::ws && !records.eof())
+    {
+        uint32_t id{};
+        ICHECK(static_cast<bool>(records >> id), "invalid trace ID in the workload ledger");
+        ICHECK(id != 0, "invalid trace ID in the workload ledger");
+        ICHECK(seen.insert(id).second, "duplicate trace ID in the workload ledger");
+        Summary expected;
+        ICHECK(records >> expected.allocations >> expected.allocatedBytes >> expected.active >> expected.bytes >>
+                   expected.overhead,
+               "incomplete workload ledger");
+        const auto actual = traces.find(id);
+        ICHECK(actual != traces.end(), "an application trace of the workload ledger is missing from the profile");
+        if (actual->second != expected)
+        {
+            itest::FailFormatted(__FILE__, __LINE__,
+                                 "trace %" PRIu32 " differs from its ledger "
+                                 "(live bytes, active, overhead, count, bytes): "
+                                 "%" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64 " expected %" PRId64
+                                 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64,
+                                 id, actual->second.bytes, actual->second.active, actual->second.overhead,
+                                 actual->second.allocations, actual->second.allocatedBytes, expected.bytes,
+                                 expected.active, expected.overhead, expected.allocations, expected.allocatedBytes);
+        }
+    }
+    ICHECK(seen.size() >= minimum, "missing application traces");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -179,35 +214,15 @@ int main(int argc, char** argv)
     const auto traces = ReadProfile(argv[1], sampled);
     if (sampled)
     {
-        std::istringstream records(argv[3]);
-        std::string tag;
-        ICHECK(records >> tag && tag == "SAMPLES", "missing sampled workload ledger");
-        std::unordered_set<uint32_t> seen;
-        while (records >> std::ws && !records.eof())
-        {
-            uint32_t id{};
-            ICHECK(static_cast<bool>(records >> id), "invalid trace ID in sample ledger");
-            ICHECK(id != 0, "invalid trace ID in sample ledger");
-            ICHECK(seen.insert(id).second, "duplicate trace ID in sample ledger");
-            Summary expected;
-            ICHECK(records >> expected.allocations >> expected.allocatedBytes >> expected.active >> expected.bytes >>
-                       expected.overhead,
-                   "incomplete sample ledger");
-            const auto actual = traces.find(id);
-            ICHECK(actual != traces.end(), "sampled application trace is missing from the protobuf profile");
-            if (actual->second != expected)
-            {
-                itest::FailFormatted(__FILE__, __LINE__,
-                                     "sampled trace %" PRIu32 " differs from its ledger "
-                                     "(live bytes, active, overhead, count, bytes): "
-                                     "%" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64 " expected %" PRId64
-                                     "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64,
-                                     id, actual->second.bytes, actual->second.active, actual->second.overhead,
-                                     actual->second.allocations, actual->second.allocatedBytes, expected.bytes,
-                                     expected.active, expected.overhead, expected.allocations, expected.allocatedBytes);
-            }
-        }
-        ICHECK(seen.size() >= 2, "missing application traces");
+        CheckLedger(traces, argv[3], "SAMPLES", 2);
+        return 0;
+    }
+    if (scenario == "thread_churn")
+    {
+        // One trace for every allocation of the churned threads: a thread that could not unwind
+        // gets no trace, its allocations are recorded under trace id 0, and the count of the
+        // workload's trace falls.
+        CheckLedger(traces, argv[3], "THREAD_CHURN", 1);
         return 0;
     }
     if (scenario == "handoff")

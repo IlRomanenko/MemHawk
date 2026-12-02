@@ -73,6 +73,11 @@ add_contract_matrix(not_joined_threads)
 add_contract_binary(contract_rapid_threads workloads/rapid_threads.cpp)
 add_contract_matrix(rapid_threads)
 
+# The workload lowers the soft descriptor limit to 64 before its threads start:
+# an allocator or a profiler that keeps a descriptor per exited thread fails it.
+add_contract_binary(contract_thread_churn workloads/thread_churn.cpp)
+add_contract_matrix(thread_churn)
+
 add_contract_binary(contract_selfcheck workloads/selfcheck.cpp)
 # The perturb fill and the double-free abort are glibc's behaviour, not an
 # allocator contract: these three are registered under plain glibc only.

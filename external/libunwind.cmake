@@ -38,9 +38,9 @@ ExternalProject_Add(
     libunwind_src
     GIT_REPOSITORY https://github.com/libunwind/libunwind.git
     GIT_TAG v1.9-stable
-    CONFIGURE_COMMAND 
-        autoreconf -i && 
-        ${CMAKE_COMMAND} -E env 
+    CONFIGURE_COMMAND
+        autoreconf -i &&
+        ${CMAKE_COMMAND} -E env
             CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER}
             CFLAGS=${CFLAGS} CXXFLAGS=${CXXFLAGS}
             ./configure ${LIBUNWIND_OPTIONS}

@@ -106,7 +106,7 @@ Every registration runs with `MALLOC_PERTURB_=165`.
   The one exception is the tcache: a chunk of up to about 1 KiB that a thread has just freed is handed back to that thread from its cache with no fill in either direction.
   A chunk past that maximum never enters the tcache, so its freed memory is filled in every variant; only smaller chunks are filled solely in the `tcache0` variants, where the tcache is off and every free takes the consolidating paths.
   A block the tcache never serves comes back filled on allocation in every registration — under the tunables too, an mmapped block included — and that is what makes a missing zero-fill in `calloc` visible; the `itest_selfcheck_perturb` control requires it (a fresh 5000-byte block, every byte `0x5A`).
-- glibc's own free-time checks — the consistency checking it does on the allocator's own paths (invalid pointer, invalid size, double free, corrupted top or bins) — are active in every registration, and they fire when the affected chunk or bin is touched again, which is why every workload frees everything it allocated.
+- glibc's own free-time checks — the consistency checking it does on the allocator's own paths (invalid pointer, invalid size, double free, corrupted top or bins) — are active in every registration, and they fire when the affected chunk or bin is touched again, which is why every workload frees everything it allocated, except the blocks the recorded-profile workloads keep live for the final snapshot.
   The `itest_selfcheck_double_free` control requires them.
 
 What they cannot see: damage to a chunk or bin that the workload never touches again, a read of freed memory in the default registrations, and anything outside glibc's own checks.
@@ -135,7 +135,7 @@ Every raw allocation costs one `mmap` and one `munmap`, so only workloads with s
 
 ## The workloads
 
-Twenty-two of this suite's binaries run a shared workload body under the profiler — the linked binary among them, with the profiler linked in rather than preloaded — and the others run workloads that have no shared body: the pre-init path, the glibc binding check, the bootstrap `realloc(p, 0)` check and the recorded-profile workloads.
+Twenty-three of this suite's binaries run a shared workload body under the profiler — the linked binary among them, with the profiler linked in rather than preloaded — and the others run workloads that have no shared body: the pre-init path, the glibc binding check, the bootstrap `realloc(p, 0)` check and the recorded-profile workloads other than the thread churn, which runs the shared body.
 The table below lists both kinds; `contract/README.md` describes what the shared bodies assert about the allocation contract.
 
 | Workload | Binary | Registrations |
@@ -149,7 +149,7 @@ The table below lists both kinds; `contract/README.md` describes what the shared
 | `glibc_bindings` | `itest_glibc_bindings.cpp` | `preload`, `excluded`, `guard`, wrong-provider control |
 | `preinit_alloc` | `itest_preinit_alloc.cpp` | `preload`, `tcache0`, `guard` |
 | `profile_record` | `itest_profile_record.cpp` | `preload`: the registration `itest_profile_record` |
-| protobuf recording | `itest_profile_record.cpp` (handoff), `profile/itest_profile_batch.cpp` (batch), `profile/itest_profile_sampling.cpp` (sampling) | `preload`: `itest_profile_proto_handoff`, `itest_profile_proto_batch`, `itest_profile_proto_sampling` |
+| protobuf recording | `itest_profile_record.cpp` (handoff), `profile/itest_profile_batch.cpp` (batch), `profile/itest_profile_sampling.cpp` (sampling), `profile/itest_profile_thread_churn.cpp` (thread churn) | `preload`: `itest_profile_proto_handoff`, `itest_profile_proto_batch`, `itest_profile_proto_sampling`, `itest_profile_proto_thread_churn` |
 | `dlopen` | `itest_dlopen.cpp` | `preload`, `tcache0`, `guard` |
 | `threads_handoff` | `itest_threads_handoff.cpp` | `preload`, `tcache0`, `guard` |
 | `fork_cases` | `itest_fork_cases.cpp` | `preload`, and `preload` with the mmap tunables |
@@ -196,6 +196,9 @@ Profiler-specific workloads also cover initialization, symbol bindings and recor
   The workload checks every block header, requires a sampled zero-byte request and all four transitions between skipped and sampled, and accepts 639 to 815 sampled requests out of 1365 requests of 24 bytes. The bounds are nearly five standard deviations from the expected count of 728.
   It then prints a ledger of the weights it expects for the blocks the profiler did select, and the checker requires each trace's five counters to match exactly: the ledger keeps the weights in units of 1 / 512 like the profiler, whose scale the registration pins, and rounds them the same way.
   The profiler rounds each count per trace and rounds the process total independently. The checker allows half a unit per trace, rounded down, for each of the two scaled count fields. It compares the three byte fields exactly.
+- **`itest_profile_proto_thread_churn`** — runs the shared `thread_churn` workload (`contract/workloads/thread_churn.cpp`), which lowers the soft descriptor limit to 64 before 200 threads come and go one after the other, each allocating 256 blocks of 64 bytes at one call site. It requires that at least half the limit is free before the first thread and that at most 4 more descriptors are open at the end than before.
+  The first block of the first thread stays live. The profiler-aware main prints its trace id with the ledger of that trace — 51,200 allocations of 64 bytes and one live block — and the checker requires the trace's five counters in the final snapshot to match exactly.
+  A thread that cannot unwind, because the unwinder ran out of descriptors, gets no trace: its allocations are recorded under trace id 0, and the count of the workload's trace falls. The libunwind v1.10.0-rc1 release kept two descriptors for every thread that had exited; under this limit it lost the trace after 29 threads, with 7,424 of the 51,200 allocations recorded and the other 43,776 under trace id 0.
 - **`itest_profile_fork_child`** — with the text writer enabled, checks that a child that forks without exec leaves no separate profile. The parent allocates one 1 MiB block and forks.
   The child allocates a block of its own, resizes and frees it, frees the block it inherited from the parent, and leaves through `exit()`, which runs the profiler's shutdown in the child. The parent requires that its own block is untouched. Whether the child tracks its blocks is not asserted.
   The script `profile/check_profile_fork_child.cmake` requires the parent's PID and trace id and the child's PID on stdout, that the run directory holds no file of the child's, and that the last dump of the parent's summary shows the parent's block live exactly once.
