@@ -1,6 +1,8 @@
 #include "direct_block.h"
 #include "tls_plugin.h"
 
+#include <cstdint>
+
 namespace
 {
 
@@ -9,7 +11,7 @@ using itest::workload::FailInLibrary;
 using itest::workload::TlsPluginCounts;
 
 constexpr size_t kTlsSize = 1543;
-constexpr unsigned char kTlsPattern = 0x7D;
+constexpr uint8_t kTlsPattern = 0x7D;
 
 class TlsBlock
 {

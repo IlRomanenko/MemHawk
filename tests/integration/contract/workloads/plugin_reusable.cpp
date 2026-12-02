@@ -1,5 +1,7 @@
 #include "direct_block.h"
 
+#include <cstdint>
+
 namespace
 {
 
@@ -8,9 +10,9 @@ using itest::workload::FailInLibrary;
 
 constexpr size_t kCanarySize = 629;
 constexpr size_t kFinalSize = 1709;
-constexpr unsigned char kCanaryPattern = 0x6B;
-constexpr unsigned char kCallPattern = 0x3A;
-constexpr unsigned char kFinalPattern = 0xE5;
+constexpr uint8_t kCanaryPattern = 0x6B;
+constexpr uint8_t kCallPattern = 0x3A;
+constexpr uint8_t kFinalPattern = 0xE5;
 constinit DirectBlock g_canary;
 
 [[gnu::constructor]] void OpenPlugin()

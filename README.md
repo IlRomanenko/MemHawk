@@ -27,29 +27,29 @@ MemHawk traces all memory allocations and summarizes them by stack traces. It he
 
 ## Benchmarks
 
-Median workload times are from one `ReleaseWithTests` campaign on an Intel Core i7-1165G7 with the CPU governor and energy-performance preference both set to `performance`. Each mixed case performed 1,228,800 allocations and frees and requested 14,610,608,400 bytes. Each mode and worker count had 20 measured runs after three warmups. Capture time includes launch through process exit and is reported separately. [Host settings, variability, and workload controls](tests/perf/results.md#performance-governor-campaign). [Capture verification and controls](tests/perf/results.md#performance-governor-campaign)
+Median workload times are from one `ReleaseWithTests` campaign on an Intel Core i7-1165G7 with the CPU governor and energy-performance preference both set to `performance`. Each mixed case performed 4,915,200 allocations and frees and requested 58,442,433,600 bytes. Each mode and worker count had 20 measured runs after three warmups. Capture time includes launch through process exit and is reported separately. [Campaign settings and results](tests/perf/results.md#performance-governor-campaign) · [Capture sizes and file counts](tests/perf/results.md#capture-output)
 
 | Profiler mode | 1 thread ms | 2 threads ms | 3 threads ms | 4 threads ms | 5 threads ms | 6 threads ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| glibc | 99.127 | 53.069 | 38.489 | 30.220 | 37.934 | 34.565 |
-| MemHawk exact on glibc | 249.851 | 125.234 | 90.502 | 68.622 | 80.016 | 76.365 |
-| MemHawk exact on jemalloc | 270.977 | 133.900 | 99.048 | 75.861 | 85.040 | 82.252 |
-| MemHawk sampled on glibc | 118.540 | 62.894 | 45.704 | 35.757 | 43.373 | 39.385 |
-| MemHawk sampled on jemalloc | 149.119 | 73.866 | 54.947 | 41.716 | 50.164 | 47.445 |
-| jemalloc native sampling | 156.673 | 81.193 | 59.920 | 46.148 | 55.165 | 51.670 |
-| jemalloc profiling off | 104.779 | 56.443 | 41.177 | 31.838 | 39.388 | 37.397 |
-| gperftools TCMalloc heap profiling | 360.795 | 499.197 | 600.265 | 646.305 | 843.955 | 1047.089 |
-| gperftools TCMalloc profiling off | 25.154 | 14.179 | 10.615 | 8.558 | 12.122 | 11.990 |
-| Bytehound | 651.304 | 381.500 | 342.406 | 379.913 | 388.668 | 361.446 |
-| Heaptrack | 306.400 | 320.044 | 338.739 | 355.550 | 379.662 | 383.610 |
+| glibc | 350.124 | 190.683 | 138.422 | 103.817 | 116.064 | 100.174 |
+| MemHawk exact on glibc | 877.978 | 466.721 | 337.458 | 259.561 | 281.217 | 250.076 |
+| MemHawk exact on jemalloc | 999.600 | 522.094 | 376.768 | 287.682 | 321.579 | 278.339 |
+| MemHawk sampled on glibc | 413.828 | 221.623 | 161.690 | 120.414 | 134.048 | 115.390 |
+| MemHawk sampled on jemalloc | 524.436 | 278.612 | 198.855 | 147.339 | 172.542 | 156.071 |
+| jemalloc native sampling | 565.102 | 302.453 | 218.797 | 164.460 | 198.962 | 179.480 |
+| jemalloc profiling off | 386.547 | 210.532 | 152.137 | 114.818 | 140.528 | 123.783 |
+| gperftools TCMalloc heap profiling | 1341.594 | 1924.308 | 2352.509 | 2495.209 | 2526.051 | 2560.927 |
+| gperftools TCMalloc profiling off | 87.690 | 47.955 | 34.730 | 26.694 | 31.895 | 27.240 |
+| Bytehound | 2361.948 | 1495.573 | 1330.822 | 1522.655 | 1633.217 | 1557.692 |
+| Heaptrack | 1171.645 | 1253.458 | 1296.818 | 1313.638 | 1355.006 | 1362.804 |
 
 ![Fixed-work profiler speedup relative to one worker](docs/benchmarks/perf-performance-governor-scaling.svg)
 
-Each curve uses its own one-worker time. Five and six workers share the same four pinned physical cores.
+Each curve uses its own one-worker time.
 
 ![Median workload time relative to unprofiled glibc at the same worker count](docs/benchmarks/perf-performance-governor-relative-to-glibc.svg)
 
-The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on jemalloc, MemHawk sampling had a shorter workload time than native jemalloc sampling (41.716 vs 46.148 ms) and a longer capture time (53.288 vs 48.880 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
+The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on jemalloc, MemHawk sampling had a shorter workload time than native jemalloc sampling (147.339 vs 164.460 ms) and a shorter capture time (158.681 vs 167.320 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
 
 ## Quick Start
 

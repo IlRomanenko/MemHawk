@@ -1,5 +1,5 @@
-#include "itest_support.h"
 #include "../contract/workloads/libc_allocators.h"
+#include "itest_support.h"
 
 int main()
 {

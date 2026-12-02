@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(MEMHAWK_BUILD_TESTING "Build memhawk tests" OFF)
 option(MEMHAWK_SKIP_KNOWN_DEFECTS "Disable integration tests marked as known defects" OFF)
+option(MEMHAWK_SKIP_EXTERNAL_ITESTS "Skip integration test variants that use external profilers or allocators" OFF)
 option(MEMHAWK_ZLIB "Enable zlib support in libunwind" OFF)
 option(MEMHAWK_LZMA "Enable lzma support in libunwind" OFF)
 option(MEMHAWK_MSABI "Enable ms-abi support in libunwind" OFF)

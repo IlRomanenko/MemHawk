@@ -1,11 +1,15 @@
+#include "../contract/workloads/selfcheck.h"
+#include "itest_support.h"
+
+#include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#include "itest_support.h"
-#include "../contract/workloads/selfcheck.h"
+#include <string_view>
+#include <unistd.h>
 
 namespace
 {
@@ -18,13 +22,40 @@ namespace
 auto* volatile mallocFn = &malloc;
 auto* volatile freeFn = &free;
 
+// What a guard control's child writes to its stderr, unbuffered, as its last
+// step before the one that must kill it. The judge requires the line, so a
+// death in the legitimate step before the mistake (a bad pointer, a free that
+// crashes) cannot pass for the guard doing its work.
+constexpr char kBeforeOverflow[] = "overflow: about to write 64 bytes past a 40-byte block\n";
+constexpr char kBeforeUseAfterFree[] = "use after free: about to write to the freed block\n";
+
+// Writes the whole text to stderr, retrying after a signal: the judge requires
+// the line, so it must not be lost.
+void Note(std::string_view text)
+{
+    while (!text.empty())
+    {
+        const ssize_t written = write(STDERR_FILENO, text.data(), text.size());
+        if (written < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            return;
+        }
+        text.remove_prefix(static_cast<size_t>(written));
+    }
+}
+
 // The guard allocator ends the user area exactly where the guard page begins:
 // the second memset must fault before free() runs.
 void OverflowMistake()
 {
-    unsigned char* p = static_cast<unsigned char*>(mallocFn(40));
+    uint8_t* p = static_cast<uint8_t*>(mallocFn(40));
     ICHECK(p != nullptr, "malloc(40) returned nullptr");
     std::memset(p, 0xAA, 40);
+    Note(kBeforeOverflow);
     std::memset(p + 40, 0x55, 64);
     freeFn(p);
 }
@@ -32,10 +63,11 @@ void OverflowMistake()
 // The guard allocator unmaps the block on free: the write must fault.
 void UseAfterFreeMistake()
 {
-    unsigned char* p = static_cast<unsigned char*>(mallocFn(40));
+    uint8_t* p = static_cast<uint8_t*>(mallocFn(40));
     ICHECK(p != nullptr, "malloc(40) returned nullptr");
     freeFn(p);
-    static_cast<volatile unsigned char*>(p)[0] = 1;
+    Note(kBeforeUseAfterFree);
+    static_cast<volatile uint8_t*>(p)[0] = 1;
 }
 
 // A glibc chunk that never went through the hooks: the guard allocator must
@@ -62,8 +94,8 @@ int main(int argc, char* argv[])
 
     // A guard case must find the guard allocator in the process; every other
     // case takes its mode from the environment like a matrix binary does.
-    if (std::strcmp(theCase, "overflow") == 0 || std::strcmp(theCase, "use_after_free") == 0
-        || std::strcmp(theCase, "foreign_free") == 0)
+    if (std::strcmp(theCase, "overflow") == 0 || std::strcmp(theCase, "use_after_free") == 0 ||
+        std::strcmp(theCase, "foreign_free") == 0)
     {
         itest::CheckMode(itest::Mode::Guard);
     }
@@ -77,7 +109,7 @@ int main(int argc, char* argv[])
         void* ptr = malloc(300); // NOLINT(cppcoreguidelines-no-malloc)
         itest::Blocks().Track(ptr, 300);
         // one byte of the header's size field, which the block's pattern never covers
-        auto* headerBytes = static_cast<unsigned char*>(ptr) - itest::kHeaderOffset;
+        auto* headerBytes = static_cast<uint8_t*>(ptr) - itest::kHeaderOffset;
         uint64_t size = 0;
         std::memcpy(&size, headerBytes, sizeof(size));
         size += 1;
@@ -88,14 +120,18 @@ int main(int argc, char* argv[])
 
     // Each guard control commits its mistake in a forked child and passes only
     // on the line the helper prints once it has seen the child die the right
-    // way; see JudgeMistake in contract/workloads/selfcheck.h.
+    // way; see JudgeMistake in contract/workloads/selfcheck.h. The overflow and
+    // use-after-free controls also require the line the child wrote right
+    // before the step that was to kill it: the same signal from anywhere else
+    // does not count.
     if (std::strcmp(theCase, "overflow") == 0)
     {
-        return itest::workload::JudgeMistake(OverflowMistake, SIGSEGV, nullptr, "judge: overflow");
+        return itest::workload::JudgeMistake(OverflowMistake, SIGSEGV, kBeforeOverflow, "judge: overflow");
     }
     if (std::strcmp(theCase, "use_after_free") == 0)
     {
-        return itest::workload::JudgeMistake(UseAfterFreeMistake, SIGSEGV, nullptr, "judge: use after free");
+        return itest::workload::JudgeMistake(UseAfterFreeMistake, SIGSEGV, kBeforeUseAfterFree,
+                                             "judge: use after free");
     }
     if (std::strcmp(theCase, "foreign_free") == 0)
     {

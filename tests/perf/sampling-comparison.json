@@ -7,7 +7,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 1,
-        "ITERS": 1228800,
+        "ITERS": 4915200,
         "BENCH_SEED": 1,
         "LIVE_CAP": 3840,
         "SHARED_SCHEDULE": 1
@@ -19,7 +19,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 2,
-        "ITERS": 614400,
+        "ITERS": 2457600,
         "BENCH_SEED": 1,
         "LIVE_CAP": 1920,
         "SHARED_SCHEDULE": 1
@@ -31,7 +31,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 3,
-        "ITERS": 409600,
+        "ITERS": 1638400,
         "BENCH_SEED": 1,
         "LIVE_CAP": 1280,
         "SHARED_SCHEDULE": 1
@@ -43,7 +43,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 4,
-        "ITERS": 307200,
+        "ITERS": 1228800,
         "BENCH_SEED": 1,
         "LIVE_CAP": 960,
         "SHARED_SCHEDULE": 1
@@ -55,7 +55,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 5,
-        "ITERS": 245760,
+        "ITERS": 983040,
         "BENCH_SEED": 1,
         "LIVE_CAP": 768,
         "SHARED_SCHEDULE": 1
@@ -67,7 +67,7 @@
       "scale_group": "mixed-fixed-work",
       "env": {
         "THREADS": 6,
-        "ITERS": 204800,
+        "ITERS": 819200,
         "BENCH_SEED": 1,
         "LIVE_CAP": 640,
         "SHARED_SCHEDULE": 1
@@ -78,7 +78,7 @@
       "benchmark": "hot_loop",
       "env": {
         "THREADS": 1,
-        "ITERS": 1000000,
+        "ITERS": 4000000,
         "ALLOC_SIZE": 64
       }
     },
@@ -87,7 +87,7 @@
       "benchmark": "cardinality",
       "env": {
         "THREADS": 1,
-        "ITERS": 750000,
+        "ITERS": 3000000,
         "SITES": 1024
       }
     }

@@ -44,7 +44,7 @@ void AddCounter(T& total, T value)
 // eight-byte big-endian length and one Zstandard-compressed protobuf message.
 bool ReadFrame(std::ifstream& input, google::protobuf::MessageLite& message)
 {
-    std::array<unsigned char, 8> prefix{};
+    std::array<uint8_t, 8> prefix{};
     input.read(reinterpret_cast<char*>(prefix.data()), static_cast<std::streamsize>(prefix.size()));
     if (input.eof() && input.gcount() == 0)
     {
@@ -53,7 +53,7 @@ bool ReadFrame(std::ifstream& input, google::protobuf::MessageLite& message)
     ICHECK(input.good(), "truncated protobuf record length");
 
     uint64_t frameSize = 0;
-    for (unsigned char byte : prefix)
+    for (uint8_t byte : prefix)
     {
         frameSize = (frameSize << 8U) | byte;
     }
@@ -76,7 +76,16 @@ bool ReadFrame(std::ifstream& input, google::protobuf::MessageLite& message)
 
 using Traces = std::unordered_map<uint32_t, Summary>;
 
-Traces ReadProfile(const char* path)
+// The writer rounds each count per trace and rounds the process total
+// independently. Allow up to half a unit per trace for that difference.
+template <typename T>
+bool SameUpToRounding(T summed, T reported, size_t traces)
+{
+    const T tolerance = static_cast<T>(traces / 2);
+    return (summed > reported ? summed - reported : reported - summed) <= tolerance;
+}
+
+Traces ReadProfile(const char* path, bool sampled)
 {
     std::ifstream input(path, std::ios::binary);
     ICHECK(input.is_open(), "cannot open the protobuf profile");
@@ -109,7 +118,21 @@ Traces ReadProfile(const char* path)
             AddCounter(total.allocations, trace.allocations);
             AddCounter(total.allocatedBytes, trace.allocatedBytes);
         }
-        ICHECK(total == ReadSummary(snapshot.total()), "the process total differs from the sum of the trace summaries");
+        const Summary reported = ReadSummary(snapshot.total());
+        const bool consistent =
+            total.bytes == reported.bytes && total.overhead == reported.overhead &&
+            total.allocatedBytes == reported.allocatedBytes &&
+            (sampled ? SameUpToRounding(total.active, reported.active, traces.size()) &&
+                           SameUpToRounding(total.allocations, reported.allocations, traces.size())
+                     : total.active == reported.active && total.allocations == reported.allocations);
+        if (!consistent)
+        {
+            std::fprintf(stderr,
+                         "Sum of the trace summaries (live, active, overhead, count, bytes): "
+                         "%" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64 "\n",
+                         total.bytes, total.active, total.overhead, total.allocations, total.allocatedBytes);
+        }
+        ICHECK(consistent, "the process total differs from the sum of the trace summaries");
     }
     ICHECK(frames >= 2, "missing final allocation snapshot");
     return traces;
@@ -151,8 +174,42 @@ int main(int argc, char** argv)
 {
     itest::Init("itest_profile_proto_check");
     ICHECK(argc == 4, "expected profile path, scenario and workload trace IDs");
-    const auto traces = ReadProfile(argv[1]);
     const std::string_view scenario(argv[2]);
+    const bool sampled = scenario == "sampling";
+    const auto traces = ReadProfile(argv[1], sampled);
+    if (sampled)
+    {
+        std::istringstream records(argv[3]);
+        std::string tag;
+        ICHECK(records >> tag && tag == "SAMPLES", "missing sampled workload ledger");
+        std::unordered_set<uint32_t> seen;
+        while (records >> std::ws && !records.eof())
+        {
+            uint32_t id{};
+            ICHECK(static_cast<bool>(records >> id), "invalid trace ID in sample ledger");
+            ICHECK(id != 0, "invalid trace ID in sample ledger");
+            ICHECK(seen.insert(id).second, "duplicate trace ID in sample ledger");
+            Summary expected;
+            ICHECK(records >> expected.allocations >> expected.allocatedBytes >> expected.active >> expected.bytes >>
+                       expected.overhead,
+                   "incomplete sample ledger");
+            const auto actual = traces.find(id);
+            ICHECK(actual != traces.end(), "sampled application trace is missing from the protobuf profile");
+            if (actual->second != expected)
+            {
+                itest::FailFormatted(__FILE__, __LINE__,
+                                     "sampled trace %" PRIu32 " differs from its ledger "
+                                     "(live bytes, active, overhead, count, bytes): "
+                                     "%" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64 " expected %" PRId64
+                                     "/%" PRId64 "/%" PRId64 "/%" PRIu64 "/%" PRIu64,
+                                     id, actual->second.bytes, actual->second.active, actual->second.overhead,
+                                     actual->second.allocations, actual->second.allocatedBytes, expected.bytes,
+                                     expected.active, expected.overhead, expected.allocations, expected.allocatedBytes);
+            }
+        }
+        ICHECK(seen.size() >= 2, "missing application traces");
+        return 0;
+    }
     if (scenario == "handoff")
     {
         constexpr int64_t miB = int64_t{1} << 20U;

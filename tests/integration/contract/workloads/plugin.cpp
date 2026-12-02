@@ -18,14 +18,14 @@
 // its own pattern fill and check, and it reports its own mistakes by aborting
 // with a message on stderr.
 
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
+#include <string_view>
+#include <unistd.h>
 
 // The project compiles everything with -fvisibility=hidden; these definitions
 // must stay visible for dlsym(), and 'used' keeps them alive under LTO.
@@ -58,13 +58,13 @@ uint64_t PatternWord(uint64_t seed, uint64_t wordIndex)
     return Mix64(seed + wordIndex * 0x9E3779B97F4A7C15ULL);
 }
 
-unsigned char PatternByte(uint64_t seed, size_t index)
+uint8_t PatternByte(uint64_t seed, size_t index)
 {
     const auto shift = static_cast<uint64_t>((index % sizeof(uint64_t)) * 8U);
-    return static_cast<unsigned char>(PatternWord(seed, index / sizeof(uint64_t)) >> shift);
+    return static_cast<uint8_t>(PatternWord(seed, index / sizeof(uint64_t)) >> shift);
 }
 
-void FillPattern(unsigned char* data, size_t size, uint64_t seed)
+void FillPattern(uint8_t* data, size_t size, uint64_t seed)
 {
     for (size_t i = 0; i < size; i++)
     {
@@ -72,7 +72,7 @@ void FillPattern(unsigned char* data, size_t size, uint64_t seed)
     }
 }
 
-bool PatternMatches(const unsigned char* data, size_t size, uint64_t seed)
+bool PatternMatches(const uint8_t* data, size_t size, uint64_t seed)
 {
     for (size_t i = 0; i < size; i++)
     {
@@ -101,9 +101,10 @@ Slot g_registry[kRegistryCapacity] = {};
 size_t g_registryUsed = 0;
 std::atomic_flag g_registryLock;
 
-[[noreturn]] void Die(const char* what)
+[[noreturn]] void Die(std::string_view what)
 {
-    std::fprintf(stderr, "itest_plugin: %s\n", what);
+    // %.*s with the view's own length: a view need not be terminated.
+    std::fprintf(stderr, "itest_plugin: %.*s\n", static_cast<int>(what.size()), what.data());
     std::abort();
 }
 
@@ -125,7 +126,10 @@ public:
         }
     }
 
-    ~RegistryLock() { g_registryLock.clear(std::memory_order_release); }
+    ~RegistryLock()
+    {
+        g_registryLock.clear(std::memory_order_release);
+    }
 
     RegistryLock(const RegistryLock&) = delete;
     RegistryLock& operator=(const RegistryLock&) = delete;
@@ -172,7 +176,7 @@ __attribute__((constructor)) void AllocateCanaries()
             Die("the constructor could not allocate a canary block");
         }
         g_canaries[i] = ptr;
-        FillPattern(static_cast<unsigned char*>(ptr), kCanarySizes[i], SeedOf(ptr));
+        FillPattern(static_cast<uint8_t*>(ptr), kCanarySizes[i], SeedOf(ptr));
     }
     g_initCount++;
 }
@@ -207,7 +211,7 @@ PLUGIN_EXPORT void* itest_plugin_alloc(size_t size)
         g_registry[slot] = Slot{ptr, size};
         g_registryUsed++;
     }
-    FillPattern(static_cast<unsigned char*>(ptr), size, SeedOf(ptr));
+    FillPattern(static_cast<uint8_t*>(ptr), size, SeedOf(ptr));
     return ptr;
 }
 
@@ -229,7 +233,7 @@ PLUGIN_EXPORT void itest_plugin_free(void* ptr)
         g_registry[slot] = Slot{};
         g_registryUsed--;
     }
-    if (!PatternMatches(static_cast<const unsigned char*>(ptr), size, SeedOf(ptr)))
+    if (!PatternMatches(static_cast<const uint8_t*>(ptr), size, SeedOf(ptr)))
     {
         Die("a block changed its pattern before its free");
     }
@@ -246,7 +250,7 @@ PLUGIN_EXPORT int itest_plugin_canaries_ok()
 {
     for (size_t i = 0; i < kCanaryCount; i++)
     {
-        const auto* bytes = static_cast<const unsigned char*>(g_canaries[i]);
+        const auto* bytes = static_cast<const uint8_t*>(g_canaries[i]);
         if (bytes == nullptr || !PatternMatches(bytes, kCanarySizes[i], SeedOf(bytes)))
         {
             return 0;
@@ -304,7 +308,7 @@ __attribute__((destructor)) void FreeCanaries()
 {
     for (size_t i = 0; i < kCanaryCount; i++)
     {
-        auto* bytes = static_cast<unsigned char*>(g_canaries[i]);
+        auto* bytes = static_cast<uint8_t*>(g_canaries[i]);
         if (bytes == nullptr)
         {
             Die("the destructor found a null canary block");

@@ -14,13 +14,13 @@
 
 #include "itest_support.h"
 
-#include <malloc.h>
-#include <unistd.h>
-
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <malloc.h>
+#include <unistd.h>
 
 namespace
 {
@@ -53,6 +53,10 @@ constexpr size_t kFreshCount = 20;
 
 constinit std::array<PreInitBlock, kBlockCount> g_blocks{};
 constinit const char* g_preInitFailure = nullptr;
+// Whether the calloc made in .preinit_array came back zeroed. Its content is
+// covered with the ledger's pattern right after the call, so the zero fill can
+// be observed only there; main reports the answer.
+constinit bool g_callocWasZero = true;
 
 // volatile: the compiler must load it at every call, so it cannot fold the
 // realloc away under -O3 -flto; and it stays a plain load for the runtime
@@ -65,7 +69,7 @@ void* (*volatile ReallocFn)(void*, size_t) = &realloc;
 // neither the ledger nor ICHECK is available here.
 void FillInline(void* ptr, size_t size)
 {
-    itest::detail::FillPattern(static_cast<unsigned char*>(ptr), size, itest::detail::SeedOf(ptr));
+    itest::detail::FillPattern(static_cast<uint8_t*>(ptr), size, itest::detail::SeedOf(ptr));
 }
 
 void AllocatePreInitBlocks()
@@ -101,8 +105,21 @@ void AllocatePreInitBlocks()
 
     store(mallocFn(kMallocSize), kMallocSize, itest::kMallocAlignment,
           "malloc(100) returned nullptr in .preinit_array");
-    store(callocFn(kCallocCount, kCallocElement), kCallocCount * kCallocElement, itest::kMallocAlignment,
-          "calloc(9, 13) returned nullptr in .preinit_array");
+    {
+        void* ptr = callocFn(kCallocCount, kCallocElement);
+        // volatile reads: neither the ledger nor ICHECK exists yet, and the
+        // bytes must really be looked at before FillInline covers them
+        if (ptr != nullptr)
+        {
+            const auto* bytes = static_cast<const volatile uint8_t*>(ptr);
+            for (size_t i = 0; i < kCallocCount * kCallocElement; i++)
+            {
+                g_callocWasZero = g_callocWasZero && bytes[i] == 0;
+            }
+        }
+        store(ptr, kCallocCount * kCallocElement, itest::kMallocAlignment,
+              "calloc(9, 13) returned nullptr in .preinit_array");
+    }
     store(alignedAllocFn(kAlignedAlign, kAlignedSize), kAlignedSize, kAlignedAlign,
           "aligned_alloc(4096, 300) returned nullptr in .preinit_array");
     {
@@ -133,6 +150,7 @@ int main()
         std::fprintf(stderr, "%s\n", g_preInitFailure);
         return EXIT_FAILURE;
     }
+    ICHECK(g_callocWasZero, "calloc(9, 13) in .preinit_array returned a block that is not all zero");
 
     // one binary, every matrix mode: the registration declares the mode in the
     // environment, CheckMode verifies that the process matches it; without the
@@ -177,8 +195,7 @@ int main()
                "the block handed over by realloc still carries the invalid trace id");
         // the check itself looks at a fresh allocation: tracking must still be
         // on after the hand-over
-        ICHECK(itest::ProfilerTracking(),
-               "tracking is not on after the hand-over (checked with a fresh allocation)");
+        ICHECK(itest::ProfilerTracking(), "tracking is not on after the hand-over (checked with a fresh allocation)");
         block.ptr = shrunk;
     }
 

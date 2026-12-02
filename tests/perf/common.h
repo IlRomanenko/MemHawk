@@ -100,7 +100,8 @@ template <std::size_t Site>
 template <std::size_t... Sites>
 consteval auto allocation_sites(std::index_sequence<Sites...>)
 {
-    return std::array{&allocate_at<Sites>...};
+    using Allocate = void* (*)(std::size_t);
+    return std::array<Allocate, sizeof...(Sites)>{&allocate_at<Sites>...};
 }
 
 inline const char* verify_allocator()

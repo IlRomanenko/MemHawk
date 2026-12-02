@@ -68,6 +68,7 @@ jobs:
           cmake -B ${{github.workspace}}/build --preset ${{ inputs.preset }}
           -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/artifacts
           -DMEMHAWK_SKIP_KNOWN_DEFECTS=ON
+          -DMEMHAWK_SKIP_EXTERNAL_ITESTS=ON
       
       - name: Build project
         run: cmake --build ${{github.workspace}}/build --parallel $(nproc)

@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <pthread.h>
 #include <thread>
@@ -163,9 +164,9 @@ constexpr size_t kPayloadSize = 100;
 constexpr size_t kPayloadThreads = 8;
 constexpr size_t kDtorAllocBlocks = 4;
 
-unsigned char* MallocTracked(size_t size)
+uint8_t* MallocTracked(size_t size)
 {
-    unsigned char* ptr = static_cast<unsigned char*>(malloc(size)); // NOLINT(cppcoreguidelines-no-malloc)
+    uint8_t* ptr = static_cast<uint8_t*>(malloc(size)); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(ptr != nullptr, "malloc for a payload block returned nullptr");
     itest::Blocks().Track(ptr, size);
     return ptr;
@@ -211,14 +212,23 @@ public:
         s_dtorBlocks.store(0, std::memory_order_relaxed);
     }
 
-    static size_t Allocated() { return s_allocated.load(std::memory_order_relaxed); }
+    static size_t Allocated()
+    {
+        return s_allocated.load(std::memory_order_relaxed);
+    }
 
-    static size_t Freed() { return s_freed.load(std::memory_order_relaxed); }
+    static size_t Freed()
+    {
+        return s_freed.load(std::memory_order_relaxed);
+    }
 
-    static size_t DtorBlocks() { return s_dtorBlocks.load(std::memory_order_relaxed); }
+    static size_t DtorBlocks()
+    {
+        return s_dtorBlocks.load(std::memory_order_relaxed);
+    }
 
 private:
-    unsigned char* m_block = nullptr;
+    uint8_t* m_block = nullptr;
     inline static std::atomic<size_t> s_allocated{0};
     inline static std::atomic<size_t> s_freed{0};
     inline static std::atomic<size_t> s_dtorBlocks{0};
@@ -350,7 +360,7 @@ void KeyDestructor(void* ptr)
 
 void KeyThreadMain()
 {
-    unsigned char* block = MallocTracked(kPayloadSize);
+    uint8_t* block = MallocTracked(kPayloadSize);
     const int stored = pthread_setspecific(g_payloadKey, block);
     ICHECK(stored == 0, "pthread_setspecific failed");
     // returning: this thread's TLS destructors run first, then this key's

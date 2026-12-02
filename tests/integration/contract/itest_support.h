@@ -12,6 +12,9 @@
 // malloc, because every heap call in the test goes through the allocator
 // under test and must stay out of the ledger's own bookkeeping.
 
+#include <sys/resource.h>
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -21,12 +24,41 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
-#include <sys/stat.h>
+#include <link.h>
+#include <string_view>
+#include <unistd.h>
+
+// The ASan and TSan builds link the sanitizer runtime into the executable. The runtime
+// defines malloc there and serves every allocation from its own allocator: no preloaded
+// library can replace it, and the allocator under test is the runtime's.
+#ifdef __has_feature
+#if __has_feature(address_sanitizer)
+#define ITEST_SANITIZER_ALLOCATOR 1
+#define ITEST_SANITIZER_RUNTIME "AddressSanitizer"
+#elif __has_feature(thread_sanitizer)
+#define ITEST_SANITIZER_ALLOCATOR 1
+#define ITEST_SANITIZER_RUNTIME "ThreadSanitizer"
+#else
+#define ITEST_SANITIZER_ALLOCATOR 0
+#endif
+#elif defined(__SANITIZE_ADDRESS__)
+#define ITEST_SANITIZER_ALLOCATOR 1
+#define ITEST_SANITIZER_RUNTIME "AddressSanitizer"
+#elif defined(__SANITIZE_THREAD__)
+#define ITEST_SANITIZER_ALLOCATOR 1
+#define ITEST_SANITIZER_RUNTIME "ThreadSanitizer"
+#else
+#define ITEST_SANITIZER_ALLOCATOR 0
+#endif
 
 namespace itest
 {
 
 inline char g_testName[64] = {};
+
+// The core dump limit the process started with. Init reads it before it applies the core dump
+// policy, so that a check can tell what the policy changed.
+inline rlimit g_coreLimitAtStart{};
 
 inline const char* TestName()
 {
@@ -38,9 +70,11 @@ inline const char* TestName()
 // destructor of a library that was loaded before main, and in a worker thread
 // they race the teardown of main. Both output streams are flushed first,
 // because _Exit drops what the C runtime would have written on exit().
-[[noreturn]] inline void Fail(const char* message, const char* file, int line)
+[[noreturn]] inline void Fail(std::string_view message, const char* file, int line)
 {
-    std::fprintf(stderr, "FAIL %s: %s (%s:%d)\n", TestName(), message, file, line);
+    // %.*s with the view's own length: a view need not be terminated.
+    std::fprintf(stderr, "FAIL %s: %.*s (%s:%d)\n", TestName(), static_cast<int>(message.size()), message.data(), file,
+                 line);
     std::fflush(stderr);
     std::fflush(stdout);
     std::_Exit(1);
@@ -55,9 +89,81 @@ template <typename... Args>
     Fail(message, file, line);
 }
 
-inline void Init(const char* testName)
+// The core dump limit of this process. Fails the test when it cannot be read.
+inline rlimit ReadCoreLimit()
 {
-    std::snprintf(g_testName, sizeof(g_testName), "%s", testName);
+    rlimit limit{};
+    if (getrlimit(RLIMIT_CORE, &limit) != 0)
+    {
+        Fail("could not read the core dump limit", __FILE__, __LINE__);
+    }
+    return limit;
+}
+
+// Set the soft core dump limit to zero unless ITEST_CORE_DUMPS=1. The hard
+// limit is preserved, and child processes inherit both limits.
+inline void ApplyCoreDumpPolicy(const rlimit& current)
+{
+    const char* const requested = std::getenv("ITEST_CORE_DUMPS");
+    if (requested == nullptr || requested[0] == '\0' || std::strcmp(requested, "0") == 0)
+    {
+        rlimit lowered = current;
+        lowered.rlim_cur = 0;
+        if (setrlimit(RLIMIT_CORE, &lowered) != 0)
+        {
+            Fail("could not lower the core dump limit", __FILE__, __LINE__);
+        }
+        return;
+    }
+    if (std::strcmp(requested, "1") != 0)
+    {
+        Fail("ITEST_CORE_DUMPS must be 0 or 1", __FILE__, __LINE__);
+    }
+}
+
+// True when the object dladdr describes is the main executable, the first object
+// dl_iterate_phdr reports. dladdr names the start of the executable's lowest loadable
+// segment, which equals its load offset only when that segment begins at zero: a
+// non-position-independent executable loads at offset zero and starts higher.
+inline bool InExecutable(const Dl_info& info)
+{
+    struct MapStart
+    {
+        uintptr_t reported = 0;
+        uintptr_t pageMask = 0;
+        uintptr_t start = ~uintptr_t{0};
+    };
+    MapStart map{};
+    map.reported = reinterpret_cast<uintptr_t>(info.dli_fbase);
+    const int64_t pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0)
+    {
+        Fail("could not read the page size", __FILE__, __LINE__);
+    }
+    map.pageMask = static_cast<uintptr_t>(pageSize) - 1;
+    dl_iterate_phdr(
+        [](dl_phdr_info* object, size_t, void* data) -> int {
+            auto* state = static_cast<MapStart*>(data);
+            const uintptr_t base = static_cast<uintptr_t>(object->dlpi_addr);
+            for (unsigned i = 0; i < object->dlpi_phnum; ++i)
+            {
+                const ElfW(Phdr)& segment = object->dlpi_phdr[i];
+                if (segment.p_type == PT_LOAD)
+                {
+                    state->start = std::min(state->start, base + (segment.p_vaddr & ~state->pageMask));
+                }
+            }
+            return 1;
+        },
+        &map);
+    return map.reported == map.start;
+}
+
+// Fails unless malloc comes from the allocator ITEST_EXPECT_ALLOCATOR names: "libc",
+// "sanitizer" for the runtime of an ASan or TSan build, which defines malloc in the
+// executable, or the path of a preloaded library. Unset, it expects nothing.
+inline void CheckMallocProvider()
+{
     const char* expected = std::getenv("ITEST_EXPECT_ALLOCATOR");
     if (expected == nullptr)
     {
@@ -69,6 +175,18 @@ inline void Init(const char* testName)
     {
         Fail("could not identify the malloc provider", __FILE__, __LINE__);
     }
+    const bool runtimeHere = ITEST_SANITIZER_ALLOCATOR != 0 && InExecutable(info);
+    if (std::strcmp(expected, "sanitizer") == 0)
+    {
+        if (!runtimeHere)
+        {
+            FailFormatted(__FILE__, __LINE__,
+                          "malloc provider mismatch: expected the sanitizer runtime in the executable, got %s",
+                          info.dli_fname);
+        }
+        return;
+    }
+
     const char* slash = std::strrchr(info.dli_fname, '/');
     const char* basename = slash == nullptr ? info.dli_fname : slash + 1;
     if (std::strcmp(expected, "libc") == 0 && std::strcmp(basename, "libc.so.6") == 0)
@@ -82,32 +200,49 @@ inline void Init(const char* testName)
     {
         return;
     }
+#if ITEST_SANITIZER_ALLOCATOR
+    if (InExecutable(info))
+    {
+        // the reason comes first: the paths that follow can fill the whole message
+        FailFormatted(__FILE__, __LINE__,
+                      "malloc provider mismatch: %s serves malloc from inside this executable, expected %s, got %s",
+                      ITEST_SANITIZER_RUNTIME, expected, info.dli_fname);
+    }
+#endif
     FailFormatted(__FILE__, __LINE__, "malloc provider mismatch: expected %s, got %s", expected, info.dli_fname);
+}
+
+inline void Init(const char* testName)
+{
+    std::snprintf(g_testName, sizeof(g_testName), "%s", testName);
+    g_coreLimitAtStart = ReadCoreLimit();
+    ApplyCoreDumpPolicy(g_coreLimitAtStart);
+    CheckMallocProvider();
 }
 
 // Heaptrack may clear LD_PRELOAD at startup. Self-exec workloads restore it
 // before forking so the fresh image still exercises the requested provider.
+// "libc" and "sanitizer" name no file: there is nothing to restore.
 inline void RestoreAllocatorForExec()
 {
     const char* expected = std::getenv("ITEST_EXPECT_ALLOCATOR");
-    if (expected != nullptr && std::strcmp(expected, "libc") != 0)
+    const bool isFile = expected != nullptr && std::strcmp(expected, "libc") != 0 &&
+                        std::strcmp(expected, "sanitizer") != 0;
+    if (isFile && setenv("LD_PRELOAD", expected, 1) != 0)
     {
-        if (setenv("LD_PRELOAD", expected, 1) != 0)
-        {
-            Fail("could not set LD_PRELOAD for the exec child", __FILE__, __LINE__);
-        }
+        Fail("could not set LD_PRELOAD for the exec child", __FILE__, __LINE__);
     }
 }
 
 } // namespace itest
 
-#define ICHECK(condition, message)                                                                     \
-    do                                                                                                 \
-    {                                                                                                  \
-        if (!(condition))                                                                              \
-        {                                                                                              \
-            itest::Fail((message), __FILE__, __LINE__);                                                \
-        }                                                                                              \
+#define ICHECK(condition, message)                                                                                     \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(condition))                                                                                              \
+        {                                                                                                              \
+            itest::Fail((message), __FILE__, __LINE__);                                                                \
+        }                                                                                                              \
     } while (false)
 
 namespace itest
@@ -137,7 +272,7 @@ inline uint8_t PatternByte(uint64_t seed, size_t index)
     return static_cast<uint8_t>(PatternWord(seed, index / sizeof(uint64_t)) >> ((index % sizeof(uint64_t)) * 8));
 }
 
-inline void FillPattern(unsigned char* data, size_t size, uint64_t seed)
+inline void FillPattern(uint8_t* data, size_t size, uint64_t seed)
 {
     for (size_t i = 0; i < size;)
     {
@@ -148,9 +283,9 @@ inline void FillPattern(unsigned char* data, size_t size, uint64_t seed)
     }
 }
 
-inline bool PatternMatches(const unsigned char* data, size_t size, uint64_t seed, size_t* mismatchIndex)
+inline bool PatternMatches(const uint8_t* data, size_t size, uint64_t seed, size_t* mismatchIndex)
 {
-    unsigned char expected[sizeof(uint64_t)] = {};
+    uint8_t expected[sizeof(uint64_t)] = {};
     for (size_t i = 0; i < size;)
     {
         const size_t chunk = std::min<size_t>(sizeof(uint64_t), size - i);
@@ -188,7 +323,10 @@ public:
         }
     }
 
-    ~LockGuard() { m_lock.clear(std::memory_order_release); }
+    ~LockGuard()
+    {
+        m_lock.clear(std::memory_order_release);
+    }
 
     LockGuard(const LockGuard&) = delete;
     LockGuard& operator=(const LockGuard&) = delete;
@@ -216,6 +354,15 @@ constexpr size_t kMallocAlignment = 0;
 #define ITEST_BLOCK_EXTRA_CHECK(ptr, size, alignment, note, preserved) ((void)0)
 #endif
 
+// Whether the suite requires the sized-free functions in the running process.
+// MemHawk exports free_sized and free_aligned_sized, so the profiler-aware
+// build must find them; a glibc older than 2.43 has none, and neither has an
+// allocator that does not interpose them. A suite defines it before including
+// this header.
+#ifndef ITEST_REQUIRE_SIZED_FREE
+#define ITEST_REQUIRE_SIZED_FREE 0
+#endif
+
 inline size_t Huge()
 {
     // read through a volatile, so the compiler cannot fold calls with this size
@@ -241,7 +388,7 @@ public:
     void TrackZeroed(void* ptr, size_t size, size_t alignment = kMallocAlignment)
     {
         ICHECK(ptr != nullptr, "cannot track a null block");
-        const auto* bytes = static_cast<const unsigned char*>(ptr);
+        const auto* bytes = static_cast<const uint8_t*>(ptr);
         for (size_t i = 0; i < size; i++)
         {
             if (bytes[i] != 0)
@@ -331,7 +478,7 @@ public:
         const size_t note = entry->preserved ? size_t{0} : entry->note;
         const size_t kept = std::min(entry->size, newSize);
         size_t mismatch = 0;
-        if (!detail::PatternMatches(static_cast<const unsigned char*>(newPtr), kept, seed, &mismatch))
+        if (!detail::PatternMatches(static_cast<const uint8_t*>(newPtr), kept, seed, &mismatch))
         {
             FailFormatted(__FILE__, __LINE__,
                           "realloc did not preserve the bytes up to min(old, new): byte %zu of %zu at %p", mismatch,
@@ -424,7 +571,7 @@ private:
 
         if (!preserved)
         {
-            detail::FillPattern(static_cast<unsigned char*>(ptr), size, seed);
+            detail::FillPattern(static_cast<uint8_t*>(ptr), size, seed);
         }
     }
 
@@ -434,7 +581,7 @@ private:
         // included: its workload filled it with the ledger's pattern before
         // the ledger could be used
         size_t mismatch = 0;
-        if (!detail::PatternMatches(static_cast<const unsigned char*>(entry.ptr), entry.size, entry.seed, &mismatch))
+        if (!detail::PatternMatches(static_cast<const uint8_t*>(entry.ptr), entry.size, entry.seed, &mismatch))
         {
             FailFormatted(__FILE__, __LINE__, "pattern: byte %zu of %zu at %p differs", mismatch, entry.size,
                           entry.ptr);
@@ -453,8 +600,8 @@ private:
         if (reinterpret_cast<uintptr_t>(entry.ptr) % promised != 0)
         {
             FailFormatted(__FILE__, __LINE__, "the block at %p is not aligned to %zu, the alignment %s", entry.ptr,
-                          promised, registered ? "it was registered with"
-                                               : "malloc itself promises for a block of this size");
+                          promised,
+                          registered ? "it was registered with" : "malloc itself promises for a block of this size");
         }
         ITEST_BLOCK_EXTRA_CHECK(entry.ptr, entry.size, entry.alignment, entry.note, entry.preserved);
     }

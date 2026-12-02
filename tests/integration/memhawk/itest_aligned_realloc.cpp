@@ -1,5 +1,5 @@
-#include "itest_support.h"
 #include "../contract/workloads/aligned_realloc.h"
+#include "itest_support.h"
 
 int main()
 {

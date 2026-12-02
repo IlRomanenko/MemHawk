@@ -3,6 +3,11 @@ set(run_dir "${output_dir}/profile_proto_${scenario}_${run_id}")
 file(MAKE_DIRECTORY "${run_dir}")
 set(profile "${run_dir}/record.binpb")
 set(opts "${profiler_opts}:logging.log_dir=${run_dir}:memhawk.dumping_period=60000")
+if(scenario STREQUAL "sampling")
+    # The scale is pinned: the workload keeps its reference weights in units of 1 / 512, like the
+    # profiler's default scale, and the checker compares the rounded results exactly.
+    string(APPEND opts ":sampling.enabled=1:sampling.bytes_interval=32:sampling.scaling_coef=512")
+endif()
 string(APPEND opts ":memhawk.writers.proto_writer.filename=${profile}")
 
 execute_process(

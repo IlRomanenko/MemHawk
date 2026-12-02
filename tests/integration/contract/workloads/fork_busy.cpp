@@ -1,5 +1,6 @@
 #include "fork_busy.h"
 
+#include "child_profiles.h"
 #include "direct_block.h"
 #include "itest_support.h"
 
@@ -8,7 +9,9 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
+#include <dirent.h>
 #include <latch>
 #include <thread>
 #include <unistd.h>
@@ -25,10 +28,13 @@ constexpr size_t kParentBaseSize = 301;
 constexpr size_t kChildBlockSize = 1207;
 constexpr size_t kWorkerBaseSize = 157;
 constexpr size_t kWorkerSizeRange = 97;
-constexpr unsigned char kChildPattern = 0xC7;
-constexpr unsigned char kChildWriteMask = 0xFF;
-constexpr unsigned char kWorkerPattern = 0x1D;
+constexpr uint8_t kChildPattern = 0xC7;
+constexpr uint8_t kChildWriteMask = 0xFF;
+constexpr uint8_t kWorkerPattern = 0x1D;
 constexpr int kExecChildStatus = 17;
+// The name the exec'd children run under: their argv[0] is /proc/self/exe, so
+// each leaves memhawk_exe_<pid>_protobuf.binpb in the children's directory.
+constexpr char kExecChildProgram[] = "exe";
 constexpr unsigned int kChildWatchdogSeconds = 5;
 
 using ParentBlocks = std::array<void*, kParentBlockCount>;
@@ -52,14 +58,18 @@ void FreeTracked(void* ptr)
         Blocks().Forget(blocks[i]);
         // The parent must retain its pattern even on allocators whose free
         // leaves the payload untouched.
-        auto* bytes = static_cast<volatile unsigned char*>(blocks[i]);
-        bytes[0] = static_cast<unsigned char>(bytes[0] ^ kChildWriteMask);
+        auto* bytes = static_cast<volatile uint8_t*>(blocks[i]);
+        bytes[0] = static_cast<uint8_t>(bytes[0] ^ kChildWriteMask);
         std::free(blocks[i]); // NOLINT(cppcoreguidelines-no-malloc)
     }
     ICHECK(Blocks().Count() == kParentBlockCount - kFreedByChild, "the child freed the wrong set of blocks");
 
     if (path == 0)
     {
+        // exit() on purpose: this path runs the profiler's shutdown after a
+        // fork. The child has no tracking worker thread after ChildPostFork,
+        // so that shutdown flushes nothing: the child's snapshot is dropped,
+        // and only the exec'd children below write profiles of their own.
         std::exit(EXIT_SUCCESS);
     }
     if (path == 1)
@@ -88,6 +98,48 @@ void WaitForChild(pid_t child, int expectedStatus)
     }
 }
 
+// Require one profile with a post-startup snapshot per exec'd child.
+void CheckExecChildrenProfiles(const char* dir, size_t expected)
+{
+    DIR* const handle = opendir(dir);
+    ICHECK(handle != nullptr, "opendir of the exec children's profile directory failed after the forks");
+    size_t profiles = 0;
+    for (;;)
+    {
+        errno = 0;
+        const dirent* entry = readdir(handle);
+        if (entry == nullptr)
+        {
+            break;
+        }
+        if (!child_profiles::IsProfileOf(entry->d_name, kExecChildProgram))
+        {
+            continue;
+        }
+        char path[child_profiles::kPathCapacity];
+        child_profiles::JoinPath(dir, entry->d_name, path);
+        const int frames = child_profiles::CountFrames(path);
+        if (frames < 0)
+        {
+            FailFormatted(__FILE__, __LINE__, "the profile %s of an exec'd child is not a length-prefixed stream",
+                          entry->d_name);
+        }
+        if (frames < child_profiles::kMinSnapshotFrames)
+        {
+            FailFormatted(__FILE__, __LINE__,
+                          "the exec child's profile %s holds %d frames without a post-startup snapshot", entry->d_name,
+                          frames);
+        }
+        profiles++;
+    }
+    ICHECK(errno == 0, "readdir of the exec children's profile directory failed");
+    ICHECK(closedir(handle) == 0, "closedir of the exec children's profile directory failed");
+    if (profiles != expected)
+    {
+        FailFormatted(__FILE__, __LINE__, "the exec children left %zu profiles, expected %zu", profiles, expected);
+    }
+}
+
 } // namespace
 
 int RunForkBusyExecChild()
@@ -97,8 +149,9 @@ int RunForkBusyExecChild()
     return kExecChildStatus;
 }
 
-int RunForkBusy(char* const* execEnvironment)
+int RunForkBusy(const ForkBusyOptions& options)
 {
+    char* const* execEnvironment = options.execEnvironment;
     ParentBlocks blocks{};
     for (size_t i = 0; i < blocks.size(); ++i)
     {
@@ -129,19 +182,31 @@ int RunForkBusy(char* const* execEnvironment)
     }
 
     started.wait();
+    size_t execChildren = 0;
     for (size_t round = 0; round < kForkCount; ++round)
     {
         constexpr size_t kChildPaths = 3;
         const size_t path = round % kChildPaths;
+        const bool exec = path == kChildPaths - 1;
         const pid_t child = fork();
         ICHECK(child >= 0, "fork with busy allocator threads failed");
         if (child == 0)
         {
             RunForkChild(blocks, path, execEnvironment);
         }
-        WaitForChild(child, path == kChildPaths - 1 ? kExecChildStatus : EXIT_SUCCESS);
-        ICHECK(Blocks().Count() == kParentBlockCount, "a child changed the parent's ledger");
+        WaitForChild(child, exec ? kExecChildStatus : EXIT_SUCCESS);
+        // the child frees its blocks in its own copy of the ledger: this one
+        // must still hold exactly the parent's
+        ICHECK(Blocks().Count() == kParentBlockCount,
+               "the parent's ledger does not hold exactly its own blocks after a fork");
         Blocks().CheckAll();
+        execChildren += exec ? 1 : 0;
+    }
+
+    // Check the exec'd children's profiles after their processes exit.
+    if (options.childOut != nullptr)
+    {
+        CheckExecChildrenProfiles(options.childOut, execChildren);
     }
 
     stop.store(true, std::memory_order_release);

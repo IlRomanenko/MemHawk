@@ -1,5 +1,5 @@
-#include "itest_support.h"
 #include "../contract/workloads/cpp_new_delete.h"
+#include "itest_support.h"
 
 #include <string_view>
 

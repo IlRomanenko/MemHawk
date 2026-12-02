@@ -1,19 +1,19 @@
 {
   "version": 1,
   "cases": [
-    {"id": "mixed-1", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 1, "ITERS": 16711680, "BENCH_SEED": 1, "LIVE_CAP": 3840, "SHARED_SCHEDULE": 1}},
-    {"id": "mixed-2", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 2, "ITERS": 8355840, "BENCH_SEED": 1, "LIVE_CAP": 1920, "SHARED_SCHEDULE": 1}},
-    {"id": "mixed-3", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 3, "ITERS": 5570560, "BENCH_SEED": 1, "LIVE_CAP": 1280, "SHARED_SCHEDULE": 1}},
-    {"id": "mixed-4", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 4, "ITERS": 4177920, "BENCH_SEED": 1, "LIVE_CAP": 960, "SHARED_SCHEDULE": 1}},
-    {"id": "mixed-5", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 5, "ITERS": 3342336, "BENCH_SEED": 1, "LIVE_CAP": 768, "SHARED_SCHEDULE": 1}},
-    {"id": "mixed-6", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 6, "ITERS": 2785280, "BENCH_SEED": 1, "LIVE_CAP": 640, "SHARED_SCHEDULE": 1}},
-    {"id": "hot-1", "benchmark": "hot_loop", "env": {"THREADS": 1, "ITERS": 120000000, "ALLOC_SIZE": 64}},
-    {"id": "sites-1", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 80000000, "SITES": 1}},
-    {"id": "sites-256", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 80000000, "SITES": 256}},
-    {"id": "sites-1024", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 80000000, "SITES": 1024}},
-    {"id": "pool-4", "benchmark": "threadpool", "env": {"THREADS": 4, "ITERS": 20000000}},
-    {"id": "churn-4", "benchmark": "thread_churn", "env": {"ROUNDS": 15000, "THREADS_PER": 4, "ALLOCS_PER": 256}},
-    {"id": "recursion-8", "benchmark": "recursion", "env": {"THREADS": 1, "ITERS": 40000000, "DEPTH": 8}},
-    {"id": "recursion-24", "benchmark": "recursion", "env": {"THREADS": 1, "ITERS": 40000000, "DEPTH": 24}}
+    {"id": "mixed-1", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 1, "ITERS": 66846720, "BENCH_SEED": 1, "LIVE_CAP": 3840, "SHARED_SCHEDULE": 1}},
+    {"id": "mixed-2", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 2, "ITERS": 33423360, "BENCH_SEED": 1, "LIVE_CAP": 1920, "SHARED_SCHEDULE": 1}},
+    {"id": "mixed-3", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 3, "ITERS": 22282240, "BENCH_SEED": 1, "LIVE_CAP": 1280, "SHARED_SCHEDULE": 1}},
+    {"id": "mixed-4", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 4, "ITERS": 16711680, "BENCH_SEED": 1, "LIVE_CAP": 960, "SHARED_SCHEDULE": 1}},
+    {"id": "mixed-5", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 5, "ITERS": 13369344, "BENCH_SEED": 1, "LIVE_CAP": 768, "SHARED_SCHEDULE": 1}},
+    {"id": "mixed-6", "benchmark": "mixed", "scale_group": "mixed-fixed-work", "env": {"THREADS": 6, "ITERS": 11141120, "BENCH_SEED": 1, "LIVE_CAP": 640, "SHARED_SCHEDULE": 1}},
+    {"id": "hot-1", "benchmark": "hot_loop", "env": {"THREADS": 1, "ITERS": 480000000, "ALLOC_SIZE": 64}},
+    {"id": "sites-1", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 320000000, "SITES": 1}},
+    {"id": "sites-256", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 320000000, "SITES": 256}},
+    {"id": "sites-1024", "benchmark": "cardinality", "env": {"THREADS": 1, "ITERS": 320000000, "SITES": 1024}},
+    {"id": "pool-4", "benchmark": "threadpool", "env": {"THREADS": 4, "ITERS": 80000000}},
+    {"id": "churn-4", "benchmark": "thread_churn", "env": {"ROUNDS": 60000, "THREADS_PER": 4, "ALLOCS_PER": 256}},
+    {"id": "recursion-8", "benchmark": "recursion", "env": {"THREADS": 1, "ITERS": 160000000, "DEPTH": 8}},
+    {"id": "recursion-24", "benchmark": "recursion", "env": {"THREADS": 1, "ITERS": 160000000, "DEPTH": 24}}
   ]
 }

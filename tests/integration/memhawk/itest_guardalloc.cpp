@@ -28,14 +28,17 @@
 // "itest_guardalloc: ".
 
 #include <sys/mman.h>
-#include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
+#include <unistd.h>
 
 // The global project flags compile everything with -fvisibility=hidden; these
 // definitions must stay visible for LD_PRELOAD, and 'used' keeps them alive
@@ -60,13 +63,14 @@ constexpr uint64_t kMagic = 0x173A1D0CA11B100DULL;
 // guard page. Nobody writes there legitimately — the profiler puts its header
 // at the start of the raw block and the client's data right after it, both
 // inside the requested size — so any other byte is an overrun.
-constexpr unsigned char kSlackByte = 0xB7;
+constexpr uint8_t kSlackByte = 0xB7;
 
 struct BlockHeader
 {
     uint64_t magic = 0;
     uint64_t size = 0;
 };
+
 static_assert(sizeof(BlockHeader) == kHeaderSize, "the guard header must be 16 bytes");
 
 // Fixed open-addressing table of live blocks: pointer -> mapping base, mapping
@@ -85,6 +89,7 @@ struct Slot
     size_t size = 0;
     size_t served = 0; // the requested size rounded up to the alignment
 };
+
 constexpr size_t kTableBytes = kTableCapacity * sizeof(Slot);
 constexpr size_t kNotFound = static_cast<size_t>(-1);
 
@@ -105,29 +110,28 @@ public:
         }
     }
 
-    ~TableLock() { g_tableLock.clear(std::memory_order_release); }
+    ~TableLock()
+    {
+        g_tableLock.clear(std::memory_order_release);
+    }
 
     TableLock(const TableLock&) = delete;
     TableLock& operator=(const TableLock&) = delete;
 };
 
-void WriteAll(const char* data, size_t length)
+// Writes exactly the bytes of the text: a view need not be terminated, and no
+// terminator belongs on stderr.
+void WriteAll(std::string_view text)
 {
-    while (length != 0)
+    while (!text.empty())
     {
-        const ssize_t written = write(STDERR_FILENO, data, length);
+        const ssize_t written = write(STDERR_FILENO, text.data(), text.size());
         if (written <= 0)
         {
             return;
         }
-        data += written;
-        length -= static_cast<size_t>(written);
+        text.remove_prefix(static_cast<size_t>(written));
     }
-}
-
-void WriteStr(const char* text)
-{
-    WriteAll(text, std::strlen(text));
 }
 
 void WriteHex(uint64_t value)
@@ -138,14 +142,14 @@ void WriteHex(uint64_t value)
     {
         buffer[sizeof(buffer) - 1 - i] = kDigits[(value >> (i * 4U)) & 0xFU];
     }
-    WriteAll(buffer, sizeof(buffer));
+    WriteAll(std::string_view(buffer, sizeof(buffer)));
 }
 
-void WriteHexByte(unsigned char value)
+void WriteHexByte(uint8_t value)
 {
     static constexpr char kDigits[] = "0123456789abcdef";
     const char digits[sizeof(value) * 2] = {kDigits[(value >> 4U) & 0xFU], kDigits[value & 0xFU]};
-    WriteAll(digits, sizeof(digits));
+    WriteAll(std::string_view(digits, sizeof(digits)));
 }
 
 void WriteDec(uint64_t value)
@@ -164,7 +168,7 @@ void WriteDec(uint64_t value)
         buffer[i] = buffer[length - 1 - i];
         buffer[length - 1 - i] = digit;
     }
-    WriteAll(buffer, length);
+    WriteAll(std::string_view(buffer, length));
 }
 
 // abort() without <cstdlib>: that header declares malloc with __THROW, which
@@ -174,34 +178,34 @@ void WriteDec(uint64_t value)
     __builtin_abort();
 }
 
-void WriteErrno(const char* what)
+void WriteErrno(std::string_view what)
 {
-    WriteStr(what);
+    WriteAll(what);
     WriteDec(static_cast<uint64_t>(errno));
-    WriteStr("\n");
+    WriteAll("\n");
 }
 
-[[noreturn]] void Die(const char* what, const void* ptr)
+[[noreturn]] void Die(std::string_view what, const void* ptr)
 {
-    WriteStr("itest_guardalloc: ");
-    WriteStr(what);
-    WriteStr(" 0x");
+    WriteAll("itest_guardalloc: ");
+    WriteAll(what);
+    WriteAll(" 0x");
     WriteHex(reinterpret_cast<uintptr_t>(ptr));
-    WriteStr("\n");
+    WriteAll("\n");
     Abort();
 }
 
 [[noreturn]] void DieDamagedHeader(const void* ptr, const BlockHeader& found, size_t expectedSize)
 {
-    WriteStr("itest_guardalloc: the header of the block 0x");
+    WriteAll("itest_guardalloc: the header of the block 0x");
     WriteHex(reinterpret_cast<uintptr_t>(ptr));
-    WriteStr(" is damaged: magic 0x");
+    WriteAll(" is damaged: magic 0x");
     WriteHex(found.magic);
-    WriteStr(", size ");
+    WriteAll(", size ");
     WriteDec(found.size);
-    WriteStr(", expected ");
+    WriteAll(", expected ");
     WriteDec(expectedSize);
-    WriteStr("\n");
+    WriteAll("\n");
     Abort();
 }
 
@@ -266,11 +270,11 @@ void InsertSlot(const void* key, void* base, size_t total, size_t size, size_t s
     // one slot must always stay empty to terminate the probe sequences
     if (g_usedSlots + 1 >= kTableCapacity)
     {
-        WriteStr("itest_guardalloc: the pointer table is full: ");
+        WriteAll("itest_guardalloc: the pointer table is full: ");
         WriteDec(g_usedSlots);
-        WriteStr(" live blocks, capacity ");
+        WriteAll(" live blocks, capacity ");
         WriteDec(kTableCapacity);
-        WriteStr("\n");
+        WriteAll("\n");
         Abort();
     }
     size_t index = HashOf(key) & (kTableCapacity - 1);
@@ -317,31 +321,30 @@ void EraseSlot(size_t hole)
     }
 }
 
-// The header round-trips through memcpy: the bytes sit before the beginning
-// of the block, plain pointer arithmetic there is UB, and the support header
-// of the test binaries reads the profiler's header the same way.
+// The header round-trips through bytes: they sit before the beginning of the
+// block, plain pointer arithmetic there is UB, and the support header of the
+// test binaries reads the profiler's header the same way.
+using HeaderBytes = std::array<uint8_t, kHeaderSize>;
+
 void WriteHeader(void* userPtr, size_t size)
 {
-    char buffer[kHeaderSize] = {};
-    const uint64_t storedSize = static_cast<uint64_t>(size);
-    std::memcpy(buffer, &kMagic, sizeof(kMagic));
-    std::memcpy(buffer + sizeof(kMagic), &storedSize, sizeof(storedSize));
+    const HeaderBytes bytes = std::bit_cast<HeaderBytes>(BlockHeader{kMagic, static_cast<uint64_t>(size)});
     void* const headerPtr = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(userPtr) - kHeaderSize);
-    std::memcpy(headerPtr, buffer, kHeaderSize);
+    std::memcpy(headerPtr, bytes.data(), kHeaderSize);
 }
 
 BlockHeader ReadHeader(const void* userPtr)
 {
-    BlockHeader header;
     const void* const headerPtr = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(userPtr) - kHeaderSize);
-    std::memcpy(&header, headerPtr, sizeof(header));
-    return header;
+    HeaderBytes bytes{};
+    std::memcpy(bytes.data(), headerPtr, kHeaderSize);
+    return std::bit_cast<BlockHeader>(bytes);
 }
 
 // Poisons the slack [userPtr + size, userPtr + served), the rounding of the
 // block up to its alignment. It ends where the guard page begins, so it is
 // always inside the read-write pages.
-void FillSlack(unsigned char* userPtr, size_t size, size_t served)
+void FillSlack(uint8_t* userPtr, size_t size, size_t served)
 {
     for (size_t i = size; i < served; i++)
     {
@@ -353,22 +356,22 @@ void FillSlack(unsigned char* userPtr, size_t size, size_t served)
 // written past the requested size of the block.
 void VerifySlack(const void* ptr, size_t size, size_t served)
 {
-    const auto* bytes = static_cast<const unsigned char*>(ptr);
+    const auto* bytes = static_cast<const uint8_t*>(ptr);
     for (size_t i = size; i < served; i++)
     {
         if (bytes[i] != kSlackByte)
         {
-            WriteStr("itest_guardalloc: slack of 0x");
+            WriteAll("itest_guardalloc: slack of 0x");
             WriteHex(reinterpret_cast<uintptr_t>(ptr));
-            WriteStr(" was overwritten: the byte at +");
+            WriteAll(" was overwritten: the byte at +");
             WriteDec(i - size);
-            WriteStr(" past the requested size holds 0x");
+            WriteAll(" past the requested size holds 0x");
             WriteHexByte(bytes[i]);
-            WriteStr(" (block of ");
+            WriteAll(" (block of ");
             WriteDec(size);
-            WriteStr(" bytes, rounded to ");
+            WriteAll(" bytes, rounded to ");
             WriteDec(served);
-            WriteStr(")\n");
+            WriteAll(")\n");
             Abort();
         }
     }
@@ -457,7 +460,7 @@ void* Allocate(size_t size, size_t alignment)
 
     void* const userPtr = reinterpret_cast<void*>(base + rwBytes - servedSize);
     WriteHeader(userPtr, size);
-    FillSlack(static_cast<unsigned char*>(userPtr), size, servedSize);
+    FillSlack(static_cast<uint8_t*>(userPtr), size, servedSize);
 
     {
         const TableLock lock;

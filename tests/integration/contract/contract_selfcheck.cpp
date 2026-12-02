@@ -1,7 +1,7 @@
-#include <cstdio>
-
 #include "itest_support.h"
 #include "workloads/selfcheck.h"
+
+#include <cstdio>
 
 int main(int argc, char* argv[])
 {

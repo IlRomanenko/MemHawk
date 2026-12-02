@@ -15,16 +15,16 @@
 
 #include "itest_support.h"
 
-#include <dlfcn.h>
-#include <unistd.h>
-
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
+#include <string_view>
 #include <thread>
+#include <unistd.h>
 
 namespace itest::workload
 {
@@ -46,15 +46,15 @@ constexpr char kPluginMarkerLine[] = "itest_plugin destructor ran\n";
 // The marker file of the plugin destructor: it lives next to the plugin and
 // its name ends in the process id, so it cannot collide with another run's.
 // Returns false when the plugin path does not leave room for the marker name.
-bool BuildMarkerPath(const char* pluginPath, char (&markerPath)[512])
+bool BuildMarkerPath(std::string_view pluginPath, char (&markerPath)[512])
 {
-    const char* slash = std::strrchr(pluginPath, '/');
-    const size_t dirLen = slash != nullptr ? static_cast<size_t>(slash - pluginPath) + 1 : 0;
+    // the directory is everything up to and including the last slash; without one, npos + 1 wraps to 0
+    const size_t dirLen = pluginPath.find_last_of('/') + 1;
     if (dirLen + 48U > sizeof(markerPath))
     {
         return false;
     }
-    std::memcpy(markerPath, pluginPath, dirLen);
+    std::memcpy(markerPath, pluginPath.data(), dirLen);
     const int nameLen = std::snprintf(markerPath + dirLen, sizeof(markerPath) - dirLen, "itest_plugin_marker_%d",
                                       static_cast<int>(getpid()));
     return nameLen > 0 && dirLen + static_cast<size_t>(nameLen) < sizeof(markerPath);
@@ -71,11 +71,13 @@ struct PluginApi
 
 // Fails, naming the dlerror() text: for every dlopen/dlsym call that must
 // succeed. dlerror() must be called directly after the failed call.
-[[noreturn]] void FailWithDlError(const char* what, const char* detail)
+[[noreturn]] void FailWithDlError(std::string_view what, std::string_view detail)
 {
     const char* error = dlerror();
     char message[256];
-    std::snprintf(message, sizeof(message), "%s (%s): %s", what, detail,
+    // %.*s with each view's own length: a view need not be terminated.
+    std::snprintf(message, sizeof(message), "%.*s (%.*s): %s", static_cast<int>(what.size()), what.data(),
+                  static_cast<int>(detail.size()), detail.data(),
                   error != nullptr ? error : "dlerror() reported nothing");
     itest::Fail(message, __FILE__, __LINE__);
 }
@@ -121,8 +123,7 @@ void AllocateNeighbours(Neighbours& blocks)
         itest::Blocks().Track(ptr, size);
         blocks[i] = ptr;
     }
-    ICHECK(itest::Blocks().Count() == before + kNeighbourCount,
-           "the ledger does not hold every neighbour block");
+    ICHECK(itest::Blocks().Count() == before + kNeighbourCount, "the ledger does not hold every neighbour block");
     itest::Blocks().CheckAll();
 }
 

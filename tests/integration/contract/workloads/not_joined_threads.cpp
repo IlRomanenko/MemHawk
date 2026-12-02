@@ -1,7 +1,6 @@
 #include "not_joined_threads.h"
 
 #include "itest_support.h"
-
 #include "neighbours.h"
 
 #include <cstddef>
@@ -42,6 +41,9 @@ int RunNotJoinedThreads()
     }
     printf("main finishes\n");
 
+    // The neighbours are checked here, before main returns with the threads
+    // still allocating: the check covers the start of the run, and the exit
+    // status is what judges the shutdown.
     neighbours::CheckAllAndFree();
 
     return 0;

@@ -1,9 +1,8 @@
+#include "../contract/workloads/alloc_sizes.h"
+#include "itest_alloc_sizes_profiler.h"
 #include "itest_support.h"
 
 #include <cstdlib>
-
-#include "../contract/workloads/alloc_sizes.h"
-#include "itest_alloc_sizes_profiler.h"
 
 int main()
 {

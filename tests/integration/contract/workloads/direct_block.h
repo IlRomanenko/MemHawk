@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <unistd.h>
 
 namespace itest::workload
@@ -12,14 +14,14 @@ namespace itest::workload
 // and on the worker threads of fork_busy.
 struct DirectBlock
 {
-    unsigned char* data = nullptr;
+    uint8_t* data = nullptr;
     size_t size = 0;
-    unsigned char pattern = 0;
+    uint8_t pattern = 0;
 
-    static DirectBlock Make(size_t size, unsigned char pattern)
+    static DirectBlock Make(size_t size, uint8_t pattern)
     {
         auto* volatile allocate = &std::malloc;
-        auto* data = static_cast<unsigned char*>(allocate(size));
+        auto* data = static_cast<uint8_t*>(allocate(size));
         if (data != nullptr)
         {
             std::memset(data, pattern, size);
@@ -33,7 +35,7 @@ struct DirectBlock
         {
             return false;
         }
-        const volatile unsigned char* bytes = data;
+        const volatile uint8_t* bytes = data;
         for (size_t i = 0; i < size; ++i)
         {
             if (bytes[i] != pattern)
@@ -54,10 +56,11 @@ struct DirectBlock
     }
 };
 
-template <size_t Size>
-[[noreturn]] void FailInLibrary(const char (&message)[Size])
+// Writes exactly the bytes of the message: a view need not be terminated, and
+// no terminator belongs on stderr.
+[[noreturn]] inline void FailInLibrary(std::string_view message)
 {
-    static_cast<void>(write(STDERR_FILENO, message, Size - 1));
+    static_cast<void>(write(STDERR_FILENO, message.data(), message.size()));
     _exit(3);
 }
 

@@ -1,7 +1,6 @@
 #include "rapid_threads.h"
 
 #include "itest_support.h"
-
 #include "neighbours.h"
 
 #include <list>

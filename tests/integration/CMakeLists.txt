@@ -7,21 +7,71 @@ file(MAKE_DIRECTORY "${ITEST_OUTPUT_DIR}")
 # The `:` delimiter separates MEMHAWK_OPTS keys (config/parse_struct.h).
 set(ITEST_OPTS "logging.log_level=5:logging.main_log=false")
 
-# Deterministic freed-memory fill for every registered test: the environment
-# sets MALLOC_PERTURB_=165, nothing else. MALLOC_CHECK_=3 is dropped (the
-# user's ruling of 2026-11-26): on glibc 2.44 it loads nothing unless libc's
-# debug library is preloaded by hand, with that library active it makes the
-# plain-glibc contract run fail, and stacked after the profiler it never sees
-# a raw block.
+# Make glibc's freed-memory fill deterministic where it applies.
 set(ITEST_ENV
     "MALLOC_PERTURB_=165"
 )
+
+# The timeout of every registration.
+set(ITEST_TIMEOUT 30)
+
+# The ASan and TSan builds link their runtime into every test executable. The runtime
+# defines malloc there and serves it from its own allocator: no preloaded library can
+# replace it, and a preloaded profiler takes the process down in the loader. Such a build
+# runs the contract suite against the runtime's allocator and lists the profiler's
+# registrations as disabled.
+set(ITEST_PLAIN_ALLOCATOR "libc")
+set(ITEST_SANITIZER_BUILD NO)
+if(ASAN OR TSAN)
+    set(ITEST_SANITIZER_BUILD YES)
+    set(ITEST_PLAIN_ALLOCATOR "sanitizer")
+    # An oversized request returns null, as under glibc, instead of ending the process.
+    if(ASAN)
+        list(APPEND ITEST_ENV "ASAN_OPTIONS=allocator_may_return_null=1")
+    else()
+        list(APPEND ITEST_ENV "TSAN_OPTIONS=allocator_may_return_null=1")
+    endif()
+    # The runtimes slow process start-up considerably: contract_fork_busy takes 68 s
+    # under TSan, 16 s under ASan and under a second otherwise.
+    set(ITEST_TIMEOUT 300)
+endif()
 
 function(mark_known_defect)
     set_property(TEST ${ARGN} APPEND PROPERTY LABELS known-defect)
     if(MEMHAWK_SKIP_KNOWN_DEFECTS)
         set_property(TEST ${ARGN} PROPERTY DISABLED TRUE)
     endif()
+endfunction()
+
+# Cases that cannot pass under the allocator of the ASan or TSan runtimes. They are
+# listed in every build and are disabled where a sanitizer runtime serves malloc because
+# of the build itself.
+function(skip_under_sanitizers)
+    set_property(TEST ${ARGN} APPEND PROPERTY LABELS skip-under-sanitizers)
+    if(ITEST_SANITIZER_BUILD)
+        set_property(TEST ${ARGN} PROPERTY DISABLED TRUE)
+    endif()
+endfunction()
+
+# For a directory that registers profiler runs, to call after its last registration. In
+# an ASan or TSan build the executable's runtime serves malloc, so a registration that
+# loads the profiler would crash in the loader. Each keeps its name and labels and is
+# listed as disabled with the reason attached. A registration labelled `baseline` runs
+# without the profiler and stays enabled.
+function(disable_profiler_registrations_under_sanitizers)
+    if(NOT ITEST_SANITIZER_BUILD)
+        return()
+    endif()
+    get_directory_property(registrations TESTS)
+    foreach(registration IN LISTS registrations)
+        get_property(labels TEST ${registration} PROPERTY LABELS)
+        if("itest" IN_LIST labels AND NOT "baseline" IN_LIST labels)
+            set_tests_properties(${registration} PROPERTIES DISABLED TRUE)
+            set_property(TEST ${registration} APPEND PROPERTY LABELS sanitizer-no-preload)
+        endif()
+    endforeach()
+    unset(registrations)
+    unset(labels)
 endfunction()
 
 # Register an existing binary (built elsewhere) as an LD_PRELOAD integration test.
@@ -36,7 +86,7 @@ function(register_itest name target)
             "MEMHAWK_OPTS=${ITEST_OPTS}:memhawk.writers.proto_writer.filename=${ITEST_OUTPUT_DIR}/${name}.binpb"
             $<TARGET_FILE:${target}>
     )
-    set_tests_properties(${name} PROPERTIES TIMEOUT 30 LABELS itest)
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS itest)
 endfunction()
 
 # Build <name>.cpp (plus any extra sources in ARGN, e.g. a shared workload)
@@ -45,7 +95,7 @@ endfunction()
 function(add_itest_binary name)
     add_executable(${name} ${name}.cpp ${ARGN})
     target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
-    target_link_libraries(${name} PRIVATE dl)
+    target_link_libraries(${name} PRIVATE dl absl::core_headers)
     memhawk_build(${name})
 endfunction()
 
@@ -117,7 +167,7 @@ function(register_variant name target)
     endif()
 
     add_itest_command(${name} "${RV_EXPECT_EXIT}" "${RV_EXPECT_DIAGNOSTIC}" ${command})
-    set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${ITEST_TIMEOUT})
     set_tests_properties(${name} PROPERTIES LABELS "itest;${RV_MODE}")
 endfunction()
 
@@ -155,39 +205,37 @@ endfunction()
 
 set(ITEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# The two optional allocators are looked up at configure time and never
-# installed. Both are searched in the same directories, in the same order:
-# the classic ones and, since Debian and Ubuntu keep a library under
-# /usr/lib/<target architecture>/ - the multiarch directory that
-# CMAKE_LIBRARY_ARCHITECTURE names - that one and its /usr/local counterpart.
-# heaptrack keeps its preload library in a heaptrack subdirectory of each.
-# find_file caches a miss as well as a hit: a library installed after the
-# first configure is found only once its cache entry has been cleared
-# (ITEST_JEMALLOC or ITEST_HEAPTRACK in CMakeCache.txt), or the whole cache was.
-set(ITEST_JEMALLOC_PATHS /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64)
-set(ITEST_HEAPTRACK_PATHS /usr/lib/heaptrack /usr/lib64/heaptrack /usr/local/lib/heaptrack
-    /usr/local/lib64/heaptrack)
-if(CMAKE_LIBRARY_ARCHITECTURE)
-    list(APPEND ITEST_JEMALLOC_PATHS
-        /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE} /usr/local/lib/${CMAKE_LIBRARY_ARCHITECTURE})
-    list(APPEND ITEST_HEAPTRACK_PATHS
-        /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/heaptrack
-        /usr/local/lib/${CMAKE_LIBRARY_ARCHITECTURE}/heaptrack)
-endif()
-find_file(ITEST_JEMALLOC NAMES libjemalloc.so.2 PATHS ${ITEST_JEMALLOC_PATHS} NO_DEFAULT_PATH)
-find_file(ITEST_HEAPTRACK NAMES libheaptrack_preload.so PATHS ${ITEST_HEAPTRACK_PATHS} NO_DEFAULT_PATH)
+if(MEMHAWK_SKIP_EXTERNAL_ITESTS OR ITEST_SANITIZER_BUILD)
+    # Hide cached detections when reconfiguring an existing local build.
+    set(ITEST_JEMALLOC "")
+    set(ITEST_HEAPTRACK "")
+    message(STATUS "integration tests: skipping external provider variants")
+else()
+    # Search the standard and multiarch library directories. Heaptrack puts
+    # its preload library in a heaptrack subdirectory.
+    set(ITEST_JEMALLOC_PATHS /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64)
+    set(ITEST_HEAPTRACK_PATHS /usr/lib/heaptrack /usr/lib64/heaptrack /usr/local/lib/heaptrack
+        /usr/local/lib64/heaptrack)
+    if(CMAKE_LIBRARY_ARCHITECTURE)
+        list(APPEND ITEST_JEMALLOC_PATHS
+            /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE} /usr/local/lib/${CMAKE_LIBRARY_ARCHITECTURE})
+        list(APPEND ITEST_HEAPTRACK_PATHS
+            /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/heaptrack
+            /usr/local/lib/${CMAKE_LIBRARY_ARCHITECTURE}/heaptrack)
+    endif()
+    find_file(ITEST_JEMALLOC NAMES libjemalloc.so.2 PATHS ${ITEST_JEMALLOC_PATHS} NO_DEFAULT_PATH)
+    find_file(ITEST_HEAPTRACK NAMES libheaptrack_preload.so PATHS ${ITEST_HEAPTRACK_PATHS} NO_DEFAULT_PATH)
 
-# One status line per allocator: where it was found, or that it is missing and
-# its contract registrations are therefore not created.
-if(ITEST_JEMALLOC)
-    message(STATUS "integration tests: jemalloc found at ${ITEST_JEMALLOC}")
-else()
-    message(STATUS "integration tests: libjemalloc.so.2 not found; the jemalloc registrations are not created")
-endif()
-if(ITEST_HEAPTRACK)
-    message(STATUS "integration tests: heaptrack found at ${ITEST_HEAPTRACK}")
-else()
-    message(STATUS "integration tests: libheaptrack_preload.so not found; the heaptrack registrations are not created")
+    if(ITEST_JEMALLOC)
+        message(STATUS "integration tests: jemalloc found at ${ITEST_JEMALLOC}")
+    else()
+        message(STATUS "integration tests: libjemalloc.so.2 not found; the jemalloc registrations are not created")
+    endif()
+    if(ITEST_HEAPTRACK)
+        message(STATUS "integration tests: heaptrack found at ${ITEST_HEAPTRACK}")
+    else()
+        message(STATUS "integration tests: libheaptrack_preload.so not found; the heaptrack registrations are not created")
+    endif()
 endif()
 
 # Build a neutral workload binary: contract_<name>.cpp plus the shared
@@ -195,7 +243,7 @@ endif()
 function(add_contract_binary name)
     add_executable(${name} ${name}.cpp ${ARGN})
     target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
-    target_link_libraries(${name} PRIVATE dl)
+    target_link_libraries(${name} PRIVATE dl absl::core_headers)
     memhawk_build(${name})
 endfunction()
 
@@ -215,14 +263,14 @@ function(register_contract name)
     if(RC_PRELOAD)
         list(APPEND command "LD_PRELOAD=${RC_PRELOAD}" "ITEST_EXPECT_ALLOCATOR=${RC_PRELOAD}")
     else()
-        list(APPEND command "--unset=LD_PRELOAD" "ITEST_EXPECT_ALLOCATOR=libc")
+        list(APPEND command "--unset=LD_PRELOAD" "ITEST_EXPECT_ALLOCATOR=${ITEST_PLAIN_ALLOCATOR}")
     endif()
     list(APPEND command ${ITEST_ENV} ${RC_ENV} "$<TARGET_FILE:${target}>")
     if(RC_ARG)
         list(APPEND command "${RC_ARG}")
     endif()
     add_itest_command(${name} "${RC_EXPECT_EXIT}" "${RC_EXPECT_DIAGNOSTIC}" ${command})
-    set_tests_properties(${name} PROPERTIES TIMEOUT 30 LABELS "contract")
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS "contract")
 endfunction()
 
 # heaptrack's preload library alone. It leaves one text dump per process,
@@ -243,7 +291,7 @@ function(register_contract_heaptrack name)
         list(APPEND command "${RH_ARG}")
     endif()
     add_test(NAME ${name} COMMAND ${command})
-    set_tests_properties(${name} PROPERTIES TIMEOUT 30 LABELS "contract;heaptrack")
+    set_tests_properties(${name} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS "contract;heaptrack")
 endfunction()
 
 # contract_<name> under plain glibc, plus contract_<name>_jemalloc and

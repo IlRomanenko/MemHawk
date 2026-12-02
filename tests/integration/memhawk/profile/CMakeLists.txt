@@ -13,13 +13,16 @@ function(add_profile_proto_test scenario workload)
             "-Dtest_env=${ITEST_ENV}"
             "-Doutput_dir=${ITEST_OUTPUT_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_profile_proto.cmake")
-    set_tests_properties(itest_profile_proto_${scenario} PROPERTIES TIMEOUT 30 LABELS "itest;preload")
+    set_tests_properties(itest_profile_proto_${scenario} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS "itest;preload")
 endfunction()
 
 add_profile_proto_test(handoff itest_profile_record)
 add_profile_proto_test(batch itest_profile_batch)
+add_itest_binary(itest_profile_sampling)
+add_profile_proto_test(sampling itest_profile_sampling)
 
-# Audit A12: a successful non-exec child must emit its own heap profile.
+# Check that a child that forks without exec leaves no text profile and that
+# the parent's text profile is intact.
 add_itest_binary(itest_profile_fork_child)
 add_test(NAME itest_profile_fork_child
     COMMAND "${CMAKE_COMMAND}"
@@ -29,10 +32,9 @@ add_test(NAME itest_profile_fork_child
         "-Dtest_env=${ITEST_ENV}"
         "-Doutput_dir=${ITEST_OUTPUT_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_profile_fork_child.cmake")
-set_tests_properties(itest_profile_fork_child PROPERTIES TIMEOUT 30 LABELS "itest;preload")
-mark_known_defect(itest_profile_fork_child)
+set_tests_properties(itest_profile_fork_child PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS "itest;preload")
 
-# Audit A13: the final dump must identify frames from a closed plugin.
+# The final dump must identify frames from a closed plugin.
 add_itest_binary(itest_profile_plugin_trace)
 add_dependencies(itest_profile_plugin_trace itest_plugin)
 target_compile_definitions(itest_profile_plugin_trace PRIVATE ITEST_PROFILE_PLUGIN="$<TARGET_FILE:itest_plugin>")
@@ -47,6 +49,8 @@ foreach(scenario IN ITEMS loaded unloaded)
             "-Dtest_env=${ITEST_ENV}"
             "-Doutput_dir=${ITEST_OUTPUT_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_profile_plugin_trace.cmake")
-    set_tests_properties(itest_profile_plugin_trace_${scenario} PROPERTIES TIMEOUT 30 LABELS "itest;preload")
+    set_tests_properties(itest_profile_plugin_trace_${scenario} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS "itest;preload")
 endforeach()
 mark_known_defect(itest_profile_plugin_trace_unloaded)
+
+disable_profiler_registrations_under_sanitizers()

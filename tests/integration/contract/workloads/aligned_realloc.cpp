@@ -3,7 +3,6 @@
 #include "itest_support.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <cstdlib>
 
 namespace itest::workload
@@ -18,7 +17,12 @@ int RunAlignedRealloc()
     void* ptr = aligned_alloc(Alignment, Size);
     ICHECK(ptr != nullptr, "aligned_alloc returned nullptr");
     Blocks().Track(ptr, Size, Alignment);
-    ICHECK(reinterpret_cast<uintptr_t>(ptr) % Alignment == 0, "aligned_alloc did not honor the requested alignment");
+    // The ledger checks the alignment, with the pointer read back from its own
+    // table. A `ptr % Alignment` written out here is deleted by the optimizer:
+    // it takes the alignment argument of aligned_alloc as a promise about the
+    // result (the call is emitted `align 1024`) and removes a check that
+    // questions it.
+    Blocks().Check(ptr); // pattern and the requested alignment, before the realloc
 
     void* nptr = realloc(ptr, NewSize); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(nptr != nullptr, "realloc returned nullptr");

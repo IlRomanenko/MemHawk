@@ -1,7 +1,6 @@
 #include "exit_call.h"
 
 #include "itest_support.h"
-
 #include "neighbours.h"
 
 #include <atomic>

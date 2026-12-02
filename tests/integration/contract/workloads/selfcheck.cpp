@@ -1,17 +1,21 @@
-#include <cerrno>
-#include <csignal>
-#include <cstddef>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-
-#include <fcntl.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "selfcheck.h"
 
 #include "itest_support.h"
 
-#include "selfcheck.h"
+#include <sys/resource.h>
+#include <sys/wait.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <string_view>
+#include <unistd.h>
 
 namespace itest::workload
 {
@@ -29,7 +33,7 @@ auto* volatile freeFn = &free;
 // otherwise the harness would be blind to a silently broken ledger.
 void CheckPatternControl()
 {
-    unsigned char* p = static_cast<unsigned char*>(malloc(64)); // NOLINT(cppcoreguidelines-no-malloc)
+    uint8_t* p = static_cast<uint8_t*>(malloc(64)); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(p != nullptr, "malloc(64) returned nullptr");
     itest::Blocks().Track(p, 64);
     p[17] ^= 0xFF;
@@ -45,11 +49,11 @@ void CheckPatternControl()
 void CheckPerturbControl()
 {
     constexpr size_t kSize = 5000;
-    constexpr unsigned char kFill = 0x5A; // 165 ^ 255
-    auto* p = static_cast<unsigned char*>(mallocFn(kSize));
+    constexpr uint8_t kFill = 0x5A; // 165 ^ 255
+    auto* p = static_cast<uint8_t*>(mallocFn(kSize));
     ICHECK(p != nullptr, "malloc(5000) returned nullptr");
     // volatile reads: the bytes must really be looked at
-    const auto* bytes = static_cast<const volatile unsigned char*>(p);
+    const auto* bytes = static_cast<const volatile uint8_t*>(p);
     for (size_t i = 0; i < kSize; i++)
     {
         if (bytes[i] != kFill)
@@ -61,6 +65,44 @@ void CheckPerturbControl()
         }
     }
     freeFn(p);
+}
+
+// ---- the core dump limit of the harness
+
+// The soft core dump limit of this process.
+rlim_t SoftCoreLimit()
+{
+    return itest::ReadCoreLimit().rlim_cur;
+}
+
+// Init lowers the core dump limit unless ITEST_CORE_DUMPS is 1, and it leaves the hard limit
+// alone. The first two checks look at what Init left; the second says nothing when the process
+// started with a limit of 0 already, as after `ulimit -S -c 0`. The two settings are then tried
+// from the hard limit, which is impossible only when the process started with a hard limit of 0,
+// as after `ulimit -c 0`, which lowers both.
+void CheckCoreDumpLimitControl()
+{
+    const rlimit limit = itest::ReadCoreLimit();
+    ICHECK(limit.rlim_max == itest::g_coreLimitAtStart.rlim_max, "Init changed the hard core dump limit");
+    ICHECK(limit.rlim_cur == 0, "Init did not lower the core dump limit");
+    if (limit.rlim_max != 0)
+    {
+        rlimit raised = limit;
+        raised.rlim_cur = limit.rlim_max;
+        ICHECK(setrlimit(RLIMIT_CORE, &raised) == 0, "could not raise the core dump limit to the hard limit");
+        ICHECK(setenv("ITEST_CORE_DUMPS", "1", 1) == 0, "could not set ITEST_CORE_DUMPS to 1");
+        itest::ApplyCoreDumpPolicy(itest::ReadCoreLimit());
+        ICHECK(SoftCoreLimit() == limit.rlim_max, "ITEST_CORE_DUMPS=1 must keep the core dump limit of the parent");
+        ICHECK(setenv("ITEST_CORE_DUMPS", "0", 1) == 0, "could not set ITEST_CORE_DUMPS to 0");
+        itest::ApplyCoreDumpPolicy(itest::ReadCoreLimit());
+        ICHECK(SoftCoreLimit() == 0, "ITEST_CORE_DUMPS=0 must lower the core dump limit");
+    }
+    // the line the registration requires, first in the output: printed once every check has held
+    std::fputs("selfcheck: core dump limit is 0\n", stderr);
+    if (limit.rlim_max == 0)
+    {
+        std::fputs("selfcheck: the hard core dump limit was 0 from the start, nothing else can be checked\n", stderr);
+    }
 }
 
 // Without the guard, the second free of the block must still be caught: the
@@ -83,17 +125,17 @@ constexpr unsigned int kChildAlarmSeconds = 10;
 // The exit status of a child that could not redirect its stderr.
 constexpr int kRedirectFailure = 3;
 
-// True when needle occurs in the first length bytes of text.
-bool Holds(const char* text, size_t length, const char* needle)
+// True when needle occurs in text, byte for byte; a NUL byte is an ordinary byte.
+// An empty needle occurs in any text, an empty one included.
+bool Holds(std::string_view text, std::string_view needle)
 {
-    const size_t needleLength = std::strlen(needle);
-    if (needleLength > length)
+    if (needle.size() > text.size())
     {
         return false;
     }
-    for (size_t i = 0; i + needleLength <= length; i++)
+    for (size_t at = 0; at + needle.size() <= text.size(); at++)
     {
-        if (std::memcmp(text + i, needle, needleLength) == 0)
+        if (text.substr(at, needle.size()) == needle)
         {
             return true;
         }
@@ -103,19 +145,15 @@ bool Holds(const char* text, size_t length, const char* needle)
 
 // Ends a failure line with "; its stderr: " and the first line the child
 // wrote, or with a note that it wrote nothing.
-void PrintChildStderrLine(const char* text, size_t length)
+void PrintChildStderrLine(std::string_view text)
 {
-    if (length == 0)
+    if (text.empty())
     {
         std::fputs("; its stderr: nothing\n", stderr);
         return;
     }
-    size_t line = 0;
-    while (line < length && text[line] != '\n')
-    {
-        line++;
-    }
-    std::fprintf(stderr, "; its stderr: %.*s\n", static_cast<int>(line), text);
+    const std::string_view firstLine = text.substr(0, std::min(text.find('\n'), text.size()));
+    std::fprintf(stderr, "; its stderr: %.*s\n", static_cast<int>(firstLine.size()), firstLine.data());
 }
 
 // Reads the pipe to its end, or until the buffer is full: what the child wrote
@@ -164,7 +202,7 @@ bool ReadToEnd(int fd, char* buffer, size_t& length)
 
 } // namespace
 
-int JudgeMistake(void (*mistake)(), int expectedSignal, const char* expectedDiagnostic, const char* marker)
+int JudgeMistake(void (*mistake)(), int expectedSignal, std::string_view expectedDiagnostic, const char* marker)
 {
     if (mistake == nullptr || marker == nullptr)
     {
@@ -233,12 +271,14 @@ int JudgeMistake(void (*mistake)(), int expectedSignal, const char* expectedDiag
         std::fprintf(stderr, "%s: read of the child's stderr failed: errno %d\n", marker, errno);
         return 1;
     }
+    // what the child wrote, as one view: the text searched and printed below
+    const std::string_view childText(childStderr, length);
 
     if (WIFEXITED(status))
     {
         std::fprintf(stderr, "%s: the child exited with status %d; it was to die from signal %d", marker,
                      WEXITSTATUS(status), expectedSignal);
-        PrintChildStderrLine(childStderr, length);
+        PrintChildStderrLine(childText);
         return 1;
     }
     if (!WIFSIGNALED(status))
@@ -252,38 +292,43 @@ int JudgeMistake(void (*mistake)(), int expectedSignal, const char* expectedDiag
     {
         std::fprintf(stderr, "%s: the child died from signal %d, not from the expected %d", marker, termSignal,
                      expectedSignal);
-        PrintChildStderrLine(childStderr, length);
+        PrintChildStderrLine(childText);
         return 1;
     }
-    if (expectedDiagnostic != nullptr && !Holds(childStderr, length, expectedDiagnostic))
+    if (!expectedDiagnostic.empty() && !Holds(childText, expectedDiagnostic))
     {
-        std::fprintf(stderr, "%s: the child died from the expected signal %d, but its stderr does not hold \"%s\"",
-                     marker, termSignal, expectedDiagnostic);
-        PrintChildStderrLine(childStderr, length);
+        std::fprintf(stderr, "%s: the child died from the expected signal %d, but its stderr does not hold \"%.*s\"",
+                     marker, termSignal, static_cast<int>(expectedDiagnostic.size()), expectedDiagnostic.data());
+        PrintChildStderrLine(childText);
         return 1;
     }
     std::fprintf(stderr, "%s: the child died from signal %d\n", marker, termSignal);
     return 0;
 }
 
-int RunSelfcheck(const char* caseName)
+int RunSelfcheck(std::string_view caseName)
 {
-    if (std::strcmp(caseName, "pattern") == 0)
+    if (caseName == "pattern")
     {
         CheckPatternControl();
         return 0;
     }
-    if (std::strcmp(caseName, "perturb") == 0)
+    if (caseName == "perturb")
     {
         CheckPerturbControl();
         return 0;
     }
-    if (std::strcmp(caseName, "double_free") == 0)
+    if (caseName == "core_limit")
     {
-        return JudgeMistake(DoubleFreeMistake, SIGABRT, nullptr, "judge: double free");
+        CheckCoreDumpLimitControl();
+        return 0;
+    }
+    if (caseName == "double_free")
+    {
+        return JudgeMistake(DoubleFreeMistake, SIGABRT, {}, "judge: double free");
     }
 
-    std::fprintf(stderr, "unknown case: %s\n", caseName);
+    std::fprintf(stderr, "unknown case: %.*s\n", static_cast<int>(caseName.size()), caseName.data());
     return 2;
 }
 

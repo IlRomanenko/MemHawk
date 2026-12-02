@@ -14,26 +14,15 @@
 // allocates before the profiler takes its locks, and its parent and child
 // handlers allocate after the profiler released them.
 //
-// Where the children's profiles go is the caller's decision, handed in
-// through ForkCaseOptions: the children's full MEMHAWK_OPTS, whose
-// logging.log_dir names a directory of their own; that directory; and the
-// parent's own profile path. With no file name in the children's options the
-// profiler writes memhawk_<program name>_<pid>_protobuf.binpb into that
-// directory, which is why the test looks for the children's profiles by that
-// suffix: none of them touches the parent's output file, whose size the parent
-// stats across the forks and requires to never shrink. The test empties that
-// directory first and checks, once every child is gone, that it holds at
-// least three non-empty profiles: the exec'd child, and one shell process
-// for each of system and popen. The _exit() children of the plain forks
-// write nothing, by design. The neutral main passes no options, so none of
-// this is checked there; the profiler-aware main passes all three.
+// The profiler registration supplies a fresh directory for child profiles.
+// The parent checks its profile prefix across the forks. The children that
+// exec write separate profiles, named by program and PID.
 
 #include "fork_cases.h"
 
+#include "child_profiles.h"
 #include "itest_support.h"
 
-#include <dirent.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -41,10 +30,13 @@
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <pthread.h>
+#include <string_view>
 #include <thread>
 #include <unistd.h>
 
@@ -123,7 +115,11 @@ pid_t ForkOrDie()
 void WaitForChild(pid_t pid)
 {
     int status = 0;
-    const pid_t waited = waitpid(pid, &status, 0);
+    pid_t waited = -1;
+    do
+    {
+        waited = waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
     if (waited == -1)
     {
         itest::FailFormatted(__FILE__, __LINE__, "waitpid for the child %d failed: errno %d", static_cast<int>(pid),
@@ -143,78 +139,36 @@ void WaitForChild(pid_t pid)
     }
 }
 
-// ---- the children's profiles: the files the normally exiting children
-// ---- leave in ITEST_CHILD_OUT
+// ---- the profiles from the three subprocesses that exec
 
-constexpr char kProfileSuffix[] = "_protobuf.binpb";
-constexpr size_t kPathCapacity = 4096;
-// Three children of the workload exit normally and write a profile: the
-// exec'd child, and one process for each of system() and popen(). Those two
-// are given true, a shell builtin, so the shell runs it itself and exits
-// (seen here with strace on bash: one execve of the shell and no further
-// process). A shell that exec'd an external command in place would leave
-// exactly one writer per spawn as well, so the bound does not depend on the
-// shell. The profile file names are not pinned to a program name: they carry
-// whatever shell system() uses here.
+// The exec'd test binary and the shells launched by system() and popen()
+// each start their own profiler instance.
 constexpr size_t kMinChildProfiles = 3;
-
-void JoinPath(const char* dir, const char* name, char (&path)[kPathCapacity])
-{
-    const int len = std::snprintf(path, sizeof(path), "%s/%s", dir, name);
-    const bool fits = len > 0 && static_cast<size_t>(len) < sizeof(path);
-    ICHECK(fits, "the path of an entry of the children's profile directory did not fit");
-}
+constexpr size_t kPathCapacity = child_profiles::kPathCapacity;
+// What the parent's profile can hold between its construction and the end of
+// the forks: the process info with its modules, and at most a periodic dump.
+constexpr size_t kParentProfileCapacity = size_t{64} << 10U;
 
 // True when path lies inside dir. Trailing slashes of dir do not count.
-bool PathIsInside(const char* dir, const char* path)
+bool PathIsInside(std::string_view dir, std::string_view path)
 {
-    size_t dirLen = std::strlen(dir);
+    size_t dirLen = dir.size();
     while (dirLen > 0 && dir[dirLen - 1] == '/')
     {
         dirLen--;
     }
-    return std::strncmp(dir, path, dirLen) == 0 && path[dirLen] == '/';
+    return path.starts_with(dir.substr(0, dirLen)) && path.size() > dirLen && path[dirLen] == '/';
 }
 
-// The profiler opens the profile file but does not create its directory: it
-// is made here if a clean build removed it, and emptied, so a profile of an
-// earlier run cannot pass for one of this run's.
-void ClearChildProfileDir(const char* dir)
+// Every profile must contain its startup frames. Require a later snapshot
+// from the exec'd test binary. Some shells exit via _exit(), bypassing shutdown.
+void CheckChildProfiles(const char* dir, std::string_view execProgram)
 {
-    if (mkdir(dir, 0755) != 0 && errno != EEXIST)
-    {
-        itest::FailFormatted(__FILE__, __LINE__, "mkdir of the children's profile directory failed: errno %d", errno);
-    }
-    DIR* const handle = opendir(dir);
-    ICHECK(handle != nullptr, "opendir of the children's profile directory failed");
-    for (;;)
-    {
-        errno = 0;
-        const dirent* entry = readdir(handle);
-        if (entry == nullptr)
-        {
-            break;
-        }
-        if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
-        {
-            continue;
-        }
-        char path[kPathCapacity];
-        JoinPath(dir, entry->d_name, path);
-        const int removed = std::remove(path);
-        ICHECK(removed == 0, "an entry of the children's profile directory could not be removed");
-    }
-    ICHECK(errno == 0, "readdir of the children's profile directory failed");
-    ICHECK(closedir(handle) == 0, "closedir of the children's profile directory failed");
-}
-
-// Counts the profiles in the children's directory and requires every one of
-// them to hold data.
-void CheckChildProfiles(const char* dir)
-{
+    const bool expectExecProfile = !execProgram.empty();
     DIR* const handle = opendir(dir);
     ICHECK(handle != nullptr, "opendir of the children's profile directory failed after the forks");
     size_t profiles = 0;
+    bool execProfile = false;
     for (;;)
     {
         errno = 0;
@@ -224,27 +178,40 @@ void CheckChildProfiles(const char* dir)
             break;
         }
         const size_t nameLen = std::strlen(entry->d_name);
-        const size_t suffixLen = sizeof(kProfileSuffix) - 1;
-        if (nameLen <= suffixLen || std::strcmp(entry->d_name + (nameLen - suffixLen), kProfileSuffix) != 0)
+        const size_t suffixLen = sizeof(child_profiles::kSuffix) - 1;
+        if (nameLen <= suffixLen || std::strcmp(entry->d_name + (nameLen - suffixLen), child_profiles::kSuffix) != 0)
         {
             continue;
         }
-        char path[kPathCapacity];
-        JoinPath(dir, entry->d_name, path);
-        struct stat status {};
-        ICHECK(stat(path, &status) == 0, "stat of a child's profile failed");
-        if (status.st_size == 0)
+        char path[child_profiles::kPathCapacity];
+        child_profiles::JoinPath(dir, entry->d_name, path);
+        const int frames = child_profiles::CountFrames(path);
+        if (frames < 0)
         {
-            itest::FailFormatted(__FILE__, __LINE__, "the child profile %s is empty", entry->d_name);
+            itest::FailFormatted(__FILE__, __LINE__, "the child profile %s is not a length-prefixed stream",
+                                 entry->d_name);
         }
+        const bool fromExec = expectExecProfile && child_profiles::IsProfileOf(entry->d_name, execProgram);
+        const int minFrames = fromExec ? child_profiles::kMinSnapshotFrames : child_profiles::kStartupFrames;
+        if (frames < minFrames)
+        {
+            itest::FailFormatted(__FILE__, __LINE__, "the child profile %s holds %d frames, expected at least %d",
+                                 entry->d_name, frames, minFrames);
+        }
+        execProfile |= fromExec;
         profiles++;
     }
     ICHECK(errno == 0, "readdir of the children's profile directory failed");
     ICHECK(closedir(handle) == 0, "closedir of the children's profile directory failed");
     if (profiles < kMinChildProfiles)
     {
-        itest::FailFormatted(__FILE__, __LINE__, "the children's profile directory holds %zu profiles, expected at least %zu",
-                             profiles, kMinChildProfiles);
+        itest::FailFormatted(__FILE__, __LINE__,
+                             "the children's profile directory holds %zu profiles, expected at least %zu", profiles,
+                             kMinChildProfiles);
+    }
+    if (expectExecProfile)
+    {
+        ICHECK(execProfile, "the children's profile directory holds no profile of the exec'd child");
     }
 }
 
@@ -417,11 +384,11 @@ void AllocFreeInHandler()
     {
         blocks[i] = HandlerMalloc(24U + i * 8U);
         ICHECK(blocks[i] != nullptr, "malloc inside an atfork handler returned nullptr");
-        static_cast<unsigned char*>(blocks[i])[0] = static_cast<unsigned char>(i);
+        static_cast<uint8_t*>(blocks[i])[0] = static_cast<uint8_t>(i);
     }
     for (size_t i = 0; i < kHandlerBlocks; i++)
     {
-        ICHECK(static_cast<const unsigned char*>(blocks[i])[0] == static_cast<unsigned char>(i),
+        ICHECK(static_cast<const uint8_t*>(blocks[i])[0] == static_cast<uint8_t>(i),
                "a block allocated inside an atfork handler lost its byte");
         HandlerFree(blocks[i]);
     }
@@ -524,16 +491,12 @@ int RunForkCases(const ForkCaseOptions& options)
         const int childOutLen = std::snprintf(childOut, sizeof(childOut), "%s", options.childOut);
         const bool childOutFits = childOutLen > 0 && static_cast<size_t>(childOutLen) < sizeof(childOut);
         ICHECK(childOutFits, "the children's profile directory path did not fit");
-        // the children write into a directory of their own: the parent's profile
-        // must lie outside it, or the two would be the same file
+        // Keep the parent's profile out of the scan for child profiles.
         if (options.parentProfile != nullptr)
         {
             ICHECK(!PathIsInside(childOut, options.parentProfile),
                    "the parent's profile lies inside the children's profile directory");
         }
-
-        // before the first child runs: the directory exists and holds nothing
-        ClearChildProfileDir(childOut);
     }
 
     std::array<std::thread, kIdleThreads> idle{};
@@ -546,13 +509,17 @@ int RunForkCases(const ForkCaseOptions& options)
     }
     ICHECK(itest::Blocks().Count() == kSetupBlocks, "the ledger does not hold every setup block");
 
-    // the parent's profile file exists since the profiler's constructor; the
-    // children of the next cases must never open it
-    struct stat profileBefore {};
+    // The parent's profile file exists since the profiler's constructor, and
+    // the children of the next cases must never open it. The file is read
+    // whole. A periodic dump of the parent's own worker may append to it, but
+    // what was there before the forks must still be the beginning of the file,
+    // whatever its size afterwards: a child that opened the file, with
+    // truncation or not, rewrites at least the process info at its start.
+    std::array<uint8_t, kParentProfileCapacity> profileBefore{};
+    size_t profileBeforeLength = 0;
     if (options.parentProfile != nullptr)
     {
-        ICHECK(stat(options.parentProfile, &profileBefore) == 0,
-               "stat of the parent's profile file failed before the forks");
+        profileBeforeLength = child_profiles::ReadWhole(options.parentProfile, profileBefore);
     }
 
     ForkChildFreesParentBlockCase(blocks);
@@ -561,10 +528,12 @@ int RunForkCases(const ForkCaseOptions& options)
 
     if (options.parentProfile != nullptr)
     {
-        struct stat profileAfter {};
-        ICHECK(stat(options.parentProfile, &profileAfter) == 0,
-               "stat of the parent's profile file failed after the forks");
-        ICHECK(profileAfter.st_size >= profileBefore.st_size, "the parent's profile file shrank during the forks");
+        std::array<uint8_t, kParentProfileCapacity> profileAfter{};
+        const size_t profileAfterLength = child_profiles::ReadWhole(options.parentProfile, profileAfter);
+        const bool kept = profileAfterLength >= profileBeforeLength &&
+                          std::memcmp(profileAfter.data(), profileBefore.data(), profileBeforeLength) == 0;
+        ICHECK(kept,
+               "the parent's profile was rewritten during the forks: its first bytes changed, or the file shrank");
     }
 
     AtforkHandlersCase();
@@ -573,11 +542,12 @@ int RunForkCases(const ForkCaseOptions& options)
         AllocatingForkChildrenCase(i);
     }
 
-    // every child is gone: each one that exited normally left a profile of
-    // its own in the children's directory, with data in it
+    // The exec'd child and the shells have exited. Check their profile frames.
     if (childOutChecked)
     {
-        CheckChildProfiles(childOut);
+        const std::string_view execProgram =
+            options.programName != nullptr ? child_profiles::BaseName(options.programName) : std::string_view{};
+        CheckChildProfiles(childOut, execProgram);
     }
 
     // everything the parent still owns must be intact, then released

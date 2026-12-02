@@ -7,9 +7,10 @@
 # and also when a TERM, INT or HUP reaches the wrapper during it. A KILL
 # leaves it behind.
 set -u
-dir="$1"
+output_dir="$1"
 shift
-mkdir -p "$dir" || exit 97
+mkdir -p "$output_dir" || exit 97
+dir=$(mktemp -d "$output_dir/run.XXXXXXXXXX") || exit 97
 cd "$dir" || exit 97
 
 # Removes the directory from outside of it, then exits with the status given.

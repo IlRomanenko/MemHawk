@@ -15,7 +15,7 @@ namespace itest::workload
 namespace
 {
 
-using Allocation = std::unique_ptr<unsigned char, decltype(&std::free)>;
+using Allocation = std::unique_ptr<uint8_t, decltype(&std::free)>;
 constexpr auto MaxSize = std::numeric_limits<std::size_t>::max();
 
 bool CheckAllocationSize()
@@ -24,9 +24,9 @@ bool CheckAllocationSize()
     constexpr std::size_t ElementSize = 13;
     constexpr std::size_t Bytes = Count * ElementSize;
     // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
-    Allocation data(static_cast<unsigned char*>(std::calloc(Count, ElementSize)), &std::free);
+    Allocation data(static_cast<uint8_t*>(std::calloc(Count, ElementSize)), &std::free);
     return data && malloc_usable_size(data.get()) >= Bytes &&
-           std::all_of(data.get(), data.get() + Bytes, [](unsigned char byte) { return byte == 0; });
+           std::all_of(data.get(), data.get() + Bytes, [](uint8_t byte) { return byte == 0; });
 }
 
 bool CheckAlignedSizes()
@@ -40,7 +40,7 @@ bool CheckAlignedSizes()
         {
             return false;
         }
-        Allocation data(static_cast<unsigned char*>(ptr), &std::free);
+        Allocation data(static_cast<uint8_t*>(ptr), &std::free);
         if (!data || reinterpret_cast<std::uintptr_t>(ptr) % Alignment != 0 || malloc_usable_size(ptr) < size)
         {
             return false;
@@ -55,7 +55,7 @@ bool CheckPageRounding()
     for (std::size_t size : {pageSize - 1, pageSize, pageSize + 1})
     {
         const auto expected = size <= pageSize ? pageSize : 2 * pageSize;
-        Allocation data(static_cast<unsigned char*>(pvalloc(size)), &std::free);
+        Allocation data(static_cast<uint8_t*>(pvalloc(size)), &std::free);
         if (!data || reinterpret_cast<std::uintptr_t>(data.get()) % pageSize != 0 ||
             malloc_usable_size(data.get()) < expected)
         {
@@ -69,7 +69,7 @@ bool CheckPageRounding()
 
 bool PreservesAllocationOnOverflow(void* allocation, std::size_t newSize)
 {
-    auto* data = static_cast<unsigned char*>(allocation);
+    auto* data = static_cast<uint8_t*>(allocation);
     if (!data)
     {
         return false;
@@ -84,8 +84,7 @@ bool PreservesAllocationOnOverflow(void* allocation, std::size_t newSize)
         std::free(result); // NOLINT(cppcoreguidelines-no-malloc)
         return false;
     }
-    const bool preserved =
-        errno == ENOMEM && std::all_of(data, data + 32, [](unsigned char byte) { return byte == 0xA5; });
+    const bool preserved = errno == ENOMEM && std::all_of(data, data + 32, [](uint8_t byte) { return byte == 0xA5; });
     std::free(data); // NOLINT(cppcoreguidelines-no-malloc)
     return preserved;
 }
@@ -127,7 +126,7 @@ const char* CheckOverflows(bool bootstrap)
     // The status and the untouched output pointer hold for every allocator;
     // whether the call also leaves errno alone is MemHawk's own behaviour, and
     // the memhawk suite asserts it on top of this check.
-    unsigned char marker{};
+    uint8_t marker{};
     void* output = &marker;
     auto* volatile posixMemalignFn = &posix_memalign;
     const auto result = posixMemalignFn(&output, Alignment, MaxSize);

@@ -21,11 +21,8 @@ constexpr auto MaxSize = std::numeric_limits<std::size_t>::max();
 constinit const char* bootstrapFailure = "the ELF preinit hook did not run";
 constinit void* bootstrapAllocation = nullptr;
 
-// The overflow checks that hold for glibc and MemHawk and for none of the
-// other allocators measured (jemalloc and heaptrack), in the order the one
-// test used to make them: the page-rounded family's rejections of glibc, the
-// full posix_memalign check whose errno part is MemHawk's own, and the two
-// rejections caused by the width of the profiler's offset field.
+// Check sizing overflow, posix_memalign failure semantics and the profiler's
+// header offset limit.
 const char* CheckMemhawkOverflows(bool bootstrap)
 {
     constexpr std::size_t Alignment = 64;
@@ -47,7 +44,7 @@ const char* CheckMemhawkOverflows(bool bootstrap)
         return "pvalloc: overhead addition after successful rounding";
     }
 
-    unsigned char marker{};
+    uint8_t marker{};
     void* output = &marker;
     auto* volatile posixMemalignFn = &posix_memalign;
     errno = EDOM;

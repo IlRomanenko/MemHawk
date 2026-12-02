@@ -1,7 +1,6 @@
 #include "dl_iter_phdr.h"
 
 #include "itest_support.h"
-
 #include "neighbours.h"
 
 #include <sys/cdefs.h>

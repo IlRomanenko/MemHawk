@@ -42,17 +42,17 @@ namespace
 // right behind the header.
 struct Bytes57
 {
-    unsigned char b[57];
+    uint8_t b[57];
 };
 
 struct alignas(64) A64
 {
-    unsigned char b[100];
+    uint8_t b[100];
 };
 
 struct alignas(4096) A4096
 {
-    unsigned char b[9];
+    uint8_t b[9];
 };
 
 // Tracks the block a new-expression returned for T, registered with T's own
@@ -98,12 +98,18 @@ public:
         s_destroyed = 0;
     }
 
-    static size_t Constructed() { return s_constructed; }
+    static size_t Constructed()
+    {
+        return s_constructed;
+    }
 
-    static size_t Destroyed() { return s_destroyed; }
+    static size_t Destroyed()
+    {
+        return s_destroyed;
+    }
 
 private:
-    unsigned char m_data[61] = {};
+    uint8_t m_data[61] = {};
     inline static size_t s_constructed = 0;
     inline static size_t s_destroyed = 0;
 };
@@ -114,25 +120,29 @@ private:
 struct Throws
 {
     Guarded guarded;
-    Throws() { throw std::runtime_error("boom"); }
+
+    Throws()
+    {
+        throw std::runtime_error("boom");
+    }
 };
 
 void CheckArrayNewCase()
 {
     constexpr size_t sizes[] = {0, 1, 57, 1000, 70000};
-    std::array<unsigned char*, std::size(sizes)> blocks{};
+    std::array<uint8_t*, std::size(sizes)> blocks{};
     size_t next = 0;
     for (const size_t n : sizes)
     {
-        unsigned char* ptr = new unsigned char[n];
-        ICHECK(ptr != nullptr, "new unsigned char[] returned nullptr");
-        TrackNewBlock<unsigned char>(ptr, n);
+        uint8_t* ptr = new uint8_t[n];
+        ICHECK(ptr != nullptr, "new uint8_t[] returned nullptr");
+        TrackNewBlock<uint8_t>(ptr, n);
         blocks[next] = ptr;
         next++;
     }
     ICHECK(itest::Blocks().Count() == std::size(sizes), "the ledger does not hold every new[] block");
     itest::Blocks().CheckAll();
-    for (unsigned char* ptr : blocks)
+    for (uint8_t* ptr : blocks)
     {
         itest::Blocks().Forget(ptr);
         delete[] ptr;
@@ -384,9 +394,9 @@ void CheckDirectFormsCase()
     {
         void (*volatile arrayNothrowDelete)(void*, const std::nothrow_t&) noexcept = &::operator delete[];
         constexpr size_t count = 91;
-        unsigned char* block = new unsigned char[count];
-        ICHECK(block != nullptr, "new unsigned char[91] returned nullptr");
-        TrackNewBlock<unsigned char>(block, count);
+        uint8_t* block = new uint8_t[count];
+        ICHECK(block != nullptr, "new uint8_t[91] returned nullptr");
+        TrackNewBlock<uint8_t>(block, count);
         itest::Blocks().CheckAll();
         itest::Blocks().Forget(block);
         arrayNothrowDelete(block, std::nothrow);
@@ -467,16 +477,16 @@ void CheckStdContainersCase()
 
 void CheckStdFunctionAndExceptionsCase()
 {
-    std::array<unsigned char, 64> payload{};
+    std::array<uint8_t, 64> payload{};
     for (size_t i = 0; i < payload.size(); i++)
     {
-        payload[i] = static_cast<unsigned char>(i * 3U + 1U);
+        payload[i] = static_cast<uint8_t>(i * 3U + 1U);
     }
     bool executed = false;
     const std::function<void()> fn = [payload, &executed]() {
         for (size_t i = 0; i < payload.size(); i++)
         {
-            if (payload[i] != static_cast<unsigned char>(i * 3U + 1U))
+            if (payload[i] != static_cast<uint8_t>(i * 3U + 1U))
             {
                 return;
             }
@@ -602,9 +612,10 @@ int RunCppNewHandler()
     CheckNewHandler("aligned operator new[]", [&] { return alignedArray(size, alignment); }, true);
     CheckNewHandler("nothrow operator new", [&] { return scalarNothrow(size, std::nothrow); }, false);
     CheckNewHandler("nothrow operator new[]", [&] { return arrayNothrow(size, std::nothrow); }, false);
-    CheckNewHandler("aligned nothrow operator new", [&] { return alignedNothrow(size, alignment, std::nothrow); }, false);
-    CheckNewHandler("aligned nothrow operator new[]", [&] { return alignedArrayNothrow(size, alignment, std::nothrow); },
-                    false);
+    CheckNewHandler(
+        "aligned nothrow operator new", [&] { return alignedNothrow(size, alignment, std::nothrow); }, false);
+    CheckNewHandler(
+        "aligned nothrow operator new[]", [&] { return alignedArrayNothrow(size, alignment, std::nothrow); }, false);
     return EXIT_SUCCESS;
 }
 

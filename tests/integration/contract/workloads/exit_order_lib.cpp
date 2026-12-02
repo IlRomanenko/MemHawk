@@ -2,6 +2,7 @@
 #include "exit_order.h"
 
 #include <array>
+#include <cstdint>
 
 namespace
 {
@@ -10,8 +11,8 @@ using itest::workload::DirectBlock;
 using itest::workload::FailInLibrary;
 
 constexpr size_t kStartupSize = 797;
-constexpr unsigned char kStartupPattern = 0x4E;
-constexpr unsigned char kFinalPattern = 0xD5;
+constexpr uint8_t kStartupPattern = 0x4E;
+constexpr uint8_t kFinalPattern = 0xD5;
 constexpr std::array<size_t, 3> kFinalSizes{41, 1029, 16387};
 constinit DirectBlock g_startupBlock;
 

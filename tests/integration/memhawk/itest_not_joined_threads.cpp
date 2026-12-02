@@ -1,5 +1,5 @@
-#include "itest_support.h"
 #include "../contract/workloads/not_joined_threads.h"
+#include "itest_support.h"
 
 int main()
 {

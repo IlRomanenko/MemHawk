@@ -16,8 +16,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cctype>
+#include <cerrno>
 #include <clocale>
 #include <cstddef>
 #include <cstdint>
@@ -139,8 +139,8 @@ void CheckStrDupCase()
     ICHECK(printedLen > 0, "asprintf did not report the written length");
     ICHECK(printed != nullptr, "asprintf left the buffer null");
     constexpr int kPrintedLen = 6 + static_cast<int>(kOriginalLen); // "12345-" plus 300 chars
-    const bool printedOk = printedLen == kPrintedLen && std::strncmp(printed, "12345-", 6) == 0 &&
-                           std::strcmp(printed + 6, original) == 0;
+    const bool printedOk =
+        printedLen == kPrintedLen && std::strncmp(printed, "12345-", 6) == 0 && std::strcmp(printed + 6, original) == 0;
     ICHECK(printedOk, "asprintf did not produce \"12345-\" plus the original string");
     itest::Blocks().CheckAll();
     LibcFree(printed);
@@ -263,8 +263,7 @@ void CheckGetDelimCase()
         const int prefixLen = std::snprintf(prefix, sizeof(prefix), "r%zu-f%zu-", record, fieldIndex);
         ICHECK(prefixLen > 0, "the expected field prefix did not fit");
         const auto prefixBytes = static_cast<size_t>(prefixLen);
-        const bool rightField =
-            fieldLen >= prefixBytes && std::memcmp(field, prefix, prefixBytes) == 0;
+        const bool rightField = fieldLen >= prefixBytes && std::memcmp(field, prefix, prefixBytes) == 0;
         ICHECK(rightField, "getdelim returned the wrong field of the stream");
         ICHECK(std::memcmp(field, text.data() + offset, fieldLen) == 0, "getdelim returned the wrong field content");
         offset = delimAt + 1;
@@ -453,7 +452,7 @@ void CheckLocaleCase()
     bool digitsOk = true;
     for (int i = 2; i < digitsLen; i++)
     {
-        digitsOk = digitsOk && std::isdigit(static_cast<unsigned char>(digits[i])) != 0;
+        digitsOk = digitsOk && std::isdigit(static_cast<uint8_t>(digits[i])) != 0;
     }
     bool leadingThrees = true;
     for (int i = 2; i < 12; i++)
@@ -581,20 +580,20 @@ void CheckTmpfileFnmatchReallocCase()
     constexpr size_t kElement = 40;
     void* arrayPtr = reallocarray(nullptr, kFirstCount, kElement);
     ICHECK(arrayPtr != nullptr, "reallocarray(nullptr, 6, 40) returned nullptr");
-    auto* arrayBytes = static_cast<unsigned char*>(arrayPtr);
+    auto* arrayBytes = static_cast<uint8_t*>(arrayPtr);
     for (size_t i = 0; i < kFirstCount * kElement; i++)
     {
-        arrayBytes[i] = static_cast<unsigned char>(i * 7U + 3U);
+        arrayBytes[i] = static_cast<uint8_t>(i * 7U + 3U);
     }
     itest::Blocks().CheckAll();
 
     void* grown = reallocarray(arrayPtr, kGrownCount, kElement);
     ICHECK(grown != nullptr, "reallocarray(12, 40) returned nullptr");
-    auto* grownBytes = static_cast<unsigned char*>(grown);
+    auto* grownBytes = static_cast<uint8_t*>(grown);
     bool kept = true;
     for (size_t i = 0; i < kFirstCount * kElement; i++)
     {
-        kept = kept && grownBytes[i] == static_cast<unsigned char>(i * 7U + 3U);
+        kept = kept && grownBytes[i] == static_cast<uint8_t>(i * 7U + 3U);
     }
     ICHECK(kept, "reallocarray did not preserve the bytes of the original block");
     itest::Blocks().CheckAll();

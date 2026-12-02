@@ -46,31 +46,58 @@ void ForgetAndFree(void* ptr)
     free(ptr); // NOLINT(cppcoreguidelines-no-malloc)
 }
 
+// The sized frees of the process, whatever provides them.
+using FreeSizedFn = void (*)(void*, size_t);
+using FreeAlignedSizedFn = void (*)(void*, size_t, size_t);
+
+// Releases one block through each sized free, the ledger verifying the block
+// right before the call.
+void ReleaseWithSizedFrees(FreeSizedFn freeSized, FreeAlignedSizedFn freeAlignedSized)
+{
+    constexpr size_t sizedN = 555;
+    void* sized = malloc(sizedN); // NOLINT(cppcoreguidelines-no-malloc)
+    ICHECK(sized != nullptr, "malloc for free_sized returned nullptr");
+    Blocks().Track(sized, sizedN);
+    Blocks().CheckAll();
+    Blocks().Forget(sized);
+    freeSized(sized, sizedN);
+
+    constexpr size_t alignedN = 555;
+    constexpr size_t alignedA = 64;
+    void* aligned = aligned_alloc(alignedA, alignedN);
+    ICHECK(aligned != nullptr, "aligned_alloc for free_aligned_sized returned nullptr");
+    Blocks().Track(aligned, alignedN, alignedA);
+    Blocks().CheckAll();
+    Blocks().Forget(aligned);
+    freeAlignedSized(aligned, alignedA, alignedN);
+}
+
 void CheckSizesCase()
 {
-    constexpr size_t sizes[] = {0,
-                                1,
-                                7,
-                                8,
-                                9,
-                                15,
-                                16,
-                                17,
-                                23,
-                                24,
-                                25,
-                                1000,
-                                4095,
-                                4096,
-                                4097,
-                                65535,
-                                65536,
-                                65537,
-                                131071,
-                                131072,
-                                131073,
-                                size_t{1} << 20,
-                                size_t{16} << 20,
+    constexpr size_t sizes[] = {
+        0,
+        1,
+        7,
+        8,
+        9,
+        15,
+        16,
+        17,
+        23,
+        24,
+        25,
+        1000,
+        4095,
+        4096,
+        4097,
+        65535,
+        65536,
+        65537,
+        131071,
+        131072,
+        131073,
+        size_t{1} << 20,
+        size_t{16} << 20,
     };
     PtrList<std::size(sizes) + 2> blocks;
     for (const size_t n : sizes)
@@ -202,27 +229,20 @@ void CheckMiscCase()
     free(ptr); // NOLINT(cppcoreguidelines-no-malloc)
     ptr = nullptr;
 
-#ifdef __GLIBC_PREREQ
-#if __GLIBC_PREREQ(2, 43)
-    constexpr size_t sizedN = 555;
-    void* sized = malloc(sizedN); // NOLINT(cppcoreguidelines-no-malloc)
-    ICHECK(sized != nullptr, "malloc for free_sized returned nullptr");
-    Blocks().Track(sized, sizedN);
-    Blocks().CheckAll();
-    Blocks().Forget(sized);
-    free_sized(sized, sizedN);
-    sized = nullptr;
+    // Resolve sized frees at runtime so we can exercise the preload exports
+    // even when building against glibc headers older than 2.43.
+    const auto freeSized = reinterpret_cast<FreeSizedFn>(dlsym(RTLD_DEFAULT, "free_sized"));
+    const auto freeAlignedSized = reinterpret_cast<FreeAlignedSizedFn>(dlsym(RTLD_DEFAULT, "free_aligned_sized"));
+    if (freeSized == nullptr || freeAlignedSized == nullptr)
+    {
+        ICHECK(!ITEST_REQUIRE_SIZED_FREE, "free_sized and free_aligned_sized are not provided in this process");
+    }
+    else
+    {
+        ReleaseWithSizedFrees(freeSized, freeAlignedSized);
+    }
 
-    constexpr size_t alignedN = 555;
-    constexpr size_t alignedA = 64;
-    void* aligned = aligned_alloc(alignedA, alignedN);
-    ICHECK(aligned != nullptr, "aligned_alloc for free_aligned_sized returned nullptr");
-    Blocks().Track(aligned, alignedN, alignedA);
-    Blocks().CheckAll();
-    Blocks().Forget(aligned);
-    free_aligned_sized(aligned, alignedA, alignedN);
-    aligned = nullptr;
-#endif
+#ifdef __GLIBC_PREREQ
 #if __GLIBC_PREREQ(2, 26)
     constexpr size_t element = 40;
     void* arrayPtr = malloc(element); // NOLINT(cppcoreguidelines-no-malloc)

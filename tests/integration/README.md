@@ -31,7 +31,8 @@ tests/integration/
     run_under_heaptrack.sh  gives a heaptrack run a directory of its own and removes it afterwards
     contract_<name>.cpp     one thin main per shared workload, for the neutral build
     workloads/              the shared workload sources: one .h and one .cpp per workload, no main,
-                            plus the two plugin sources and the stress workloads' neighbours.h
+                            plus the plugin and helper-library sources, the stress workloads' neighbours.h,
+                            and child_profiles.h for the workloads that check their children's profiles
     README.md
   memhawk/                  profiler-specific suite
     CMakeLists.txt
@@ -42,6 +43,7 @@ tests/integration/
     itest_glibc_bindings.cpp, itest_preinit_alloc.cpp,
     itest_profile_record.cpp   the profiler-only workloads, with no shared body
     check_profile_record.cmake  the script the profile_record registration runs
+    check_fork_profiles.cmake   gives each fork test run its own profile directory
     profile/                the recorded-profile workloads with their CMake checker and checker binary
     README.md
 ```
@@ -79,13 +81,13 @@ int main()
 ```
 
 Which support header a workload body sees is decided by the include path of the suite that compiles it.
-A shared body calls only the neutral ledger and asserts only what every correct allocator must honour, with one exception: the `perturb` and `double_free` cases of the selfcheck body assert glibc's own behaviour and are therefore registered under plain glibc only (see `contract/README.md`); a body must not call anything from the profiler layer.
+A shared body calls only the neutral ledger and asserts only what every correct allocator must honour. The selfcheck body is the exception: its `perturb` and `double_free` cases assert glibc's own behaviour and its `core_limit` case the limit that `Init` sets, so `contract/` registers them under plain glibc only (see `contract/README.md`). A body must not call anything from the profiler layer.
 
 The neutral header calls two hooks, and defines them as no-ops unless the suite defined them before including it — that is how `memhawk/itest_support.h` adds the profiler's header checks to the same ledger without a second copy of it.
 The hooks, the ledger and the profiler layer are described in `contract/README.md` and `memhawk/README.md`.
 
-Fifteen workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `dlopen`, `threads_handoff`, `fork_cases`, `fork_process`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `pvalloc_zero` and `selfcheck`.
-`memhawk/` adds the glibc binding check, the pre-init path, the recorded profiles (text and protobuf), the guard cases and `header` control of the selfcheck, and the linked binary, which runs the shared contract workload with the profiler linked in rather than preloaded.
+Twenty-one workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `pvalloc_zero`, `dlopen`, `dlopen_threads`, `threads_handoff`, `fork_cases`, `fork_process`, `fork_busy`, `fork_handlers`, `exit_order`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `tls_plugin`, `realloc_threads` and `selfcheck`.
+`memhawk/` adds the glibc binding check, the pre-init path, the bootstrap `realloc(p, 0)` check, the recorded profiles (text and protobuf, with and without sampling), the guard cases and `header` control of the selfcheck, and the linked binary, which runs the shared contract workload with the profiler linked in rather than preloaded.
 
 ## Running
 
@@ -94,15 +96,17 @@ cmake --preset ReleaseWithTests && cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -R "^(itest|contract)_" --output-on-failure
 ```
 
-Every registration carries `TIMEOUT 30`.
+Every registration carries `TIMEOUT 30`, or `TIMEOUT 300` in an ASan or TSan build, where process start-up is much slower.
 
-The shared GitHub Actions workflow configures with `MEMHAWK_SKIP_KNOWN_DEFECTS=ON`. CTest lists the affected cases as `Not Run (Disabled)`. To reproduce that configuration locally:
+The shared GitHub Actions workflow disables known defects and skips the external provider matrix. CTest lists known defects as `Not Run (Disabled)` and omits the jemalloc and Heaptrack contract variants. To reproduce that configuration locally:
 
 ```sh
-cmake --preset ReleaseWithTests -DMEMHAWK_SKIP_KNOWN_DEFECTS=ON
+cmake --preset ReleaseWithTests -DMEMHAWK_SKIP_KNOWN_DEFECTS=ON -DMEMHAWK_SKIP_EXTERNAL_ITESTS=ON
 cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -L '^(contract|itest)$' --output-on-failure
 ```
+
+Both options default to OFF. The local build registers the external variants when their preload libraries are installed. Set `MEMHAWK_SKIP_EXTERNAL_ITESTS=OFF` to restore them in an existing build. Bytehound runs through the [performance campaign runner](../perf/README.md).
 
 To re-enable and run the known cases separately:
 
@@ -130,6 +134,36 @@ One test:
 ctest --test-dir out/build/ReleaseWithTests -R "^itest_alloc_contract_guard$" --output-on-failure
 ```
 
+### ASan and TSan builds
+
+The `SanitizeAsan` and `SanitizeTsan` presets link the sanitizer runtime into every test executable. The runtime defines `malloc` in the executable and serves every allocation from its own allocator, so no preloaded library can replace it: a registration that loads the profiler would crash in the loader. In such a build:
+
+- The contract registrations run against the runtime's allocator and expect `ITEST_EXPECT_ALLOCATOR=sanitizer`.
+- Every registration that loads the profiler keeps its name and labels, and is listed as disabled with the label `sanitizer-no-preload`.
+- The six cases that cannot pass under the sanitizer runtimes' allocator carry `skip-under-sanitizers` and are listed as disabled.
+- The jemalloc and Heaptrack variants are not registered.
+- An oversized allocation request returns null, as under glibc, through `allocator_may_return_null=1` in `ASAN_OPTIONS` or `TSAN_OPTIONS`.
+- Every registration carries `TIMEOUT 300`. `contract_fork_busy` forks 200 children: 68 s under TSan, 16 s under ASan, under a second in a plain build.
+
+```sh
+cmake --preset SanitizeTsan && cmake --build out/build/SanitizeTsan
+ctest --test-dir out/build/SanitizeTsan -L '^contract$' --output-on-failure
+```
+
+The workloads are compiled with the sanitizer, so this configuration checks the workloads and their ledger for memory errors and data races. ThreadSanitizer does not see the lock of the dynamic loader, so `contract_dlopen_threads` runs with the suppressions of `contract/tsan_reusable_plugin.supp`.
+
+### Core dumps
+
+By default, `itest::Init()` lowers the soft `RLIMIT_CORE` to 0 and preserves the hard limit. Forked and exec'd children inherit that limit. Failures before `Init()` follow the inherited limit and the host's core dump policy.
+
+To debug a crash with a core, keep the limit of the shell for one run; nothing has to be rebuilt:
+
+```sh
+ITEST_CORE_DUMPS=1 ctest --test-dir out/build/ReleaseWithTests -R "^itest_fork_cases$" --output-on-failure
+```
+
+`ITEST_CORE_DUMPS` takes `0` (the default) or `1`; any other value fails the test before its case runs. The `selfcheck_core_limit` controls verify the limit, and they unset the variable for their own run, so they stay green when the whole suite runs with it set. They require that `Init` left the hard limit as it found it and lowered the soft one. When the shell's own limit is already 0 they say nothing about the lowering, and when the hard limit is 0 as well (a shell after `ulimit -c 0`, which lowers both) they cannot try the two settings either.
+
 ### Labels
 
 | Label | What carries it |
@@ -139,6 +173,8 @@ ctest --test-dir out/build/ReleaseWithTests -R "^itest_alloc_contract_guard$" --
 | `preload`, `guard`, `excluded`, `linked` | MemHawk run modes |
 | `jemalloc`, `heaptrack` | Optional allocator contract registrations |
 | `known-defect` | Registered cases with a documented failure or timeout |
+| `sanitizer-no-preload` | Profiler registrations of an ASan or TSan build, listed and disabled |
+| `skip-under-sanitizers` | Cases that the ASan and TSan runtimes' allocator cannot serve; listed and disabled in those builds |
 
 Use `ctest -N -L <label>` to list the registrations available in the configured build.
 

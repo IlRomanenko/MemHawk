@@ -22,6 +22,10 @@ foreach(benchmark IN LISTS PERF_BENCHES)
     target_link_libraries(${benchmark} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endforeach()
 
+if(TARGET memhawk_all)
+    add_dependencies(memhawk_all ${PERF_BENCHES})
+endif()
+
 if(MEMHAWK_BUILD_TESTING AND NOT ASAN AND NOT TSAN)
     find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
@@ -29,5 +33,9 @@ if(MEMHAWK_BUILD_TESTING AND NOT ASAN AND NOT TSAN)
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/check_runner.py"
                 "$<TARGET_FILE_DIR:bench_hot_loop>")
         set_tests_properties(perf_runner_smoke PROPERTIES LABELS perf TIMEOUT 30)
+        if(TARGET memhawk)
+            # Run the smoke test against the profiler built by this CMake configuration.
+            set_tests_properties(perf_runner_smoke PROPERTIES ENVIRONMENT "MEMHAWK_LIB=$<TARGET_FILE:memhawk>")
+        endif()
     endif()
 endif()

@@ -15,16 +15,15 @@
 // through the profiler under test and must stay out of the ledger's own
 // bookkeeping.
 
-#include <dlfcn.h>
-#include <link.h>
-
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <limits>
+#include <link.h>
 
 namespace itest::profiler
 {
@@ -38,8 +37,12 @@ inline void CheckBlock(void* ptr, size_t size, size_t alignment, size_t note, bo
 } // namespace itest::profiler
 
 #define ITEST_LEDGER_NOTE(alignment, preserved) ::itest::profiler::NoteFor((alignment), (preserved))
-#define ITEST_BLOCK_EXTRA_CHECK(ptr, size, alignment, note, preserved) \
+#define ITEST_BLOCK_EXTRA_CHECK(ptr, size, alignment, note, preserved)                                                 \
     ::itest::profiler::CheckBlock((ptr), (size), (alignment), (note), (preserved))
+
+// The profiler exports the sized-free functions on any glibc: the shared
+// workload must find them in this build.
+#define ITEST_REQUIRE_SIZED_FREE 1
 
 #include "../contract/itest_support.h"
 
@@ -55,6 +58,7 @@ struct Header
     uint32_t offset;
     uint32_t traceId;
 };
+
 static_assert(sizeof(Header) == 16, "Header must mirror memhawk::AllocInfo byte for byte");
 
 // Mirror of i_stacktrace_tracker.h InvalidTraceId: blocks allocated before the
@@ -103,12 +107,22 @@ inline size_t RawOffset(size_t alignment)
 // the malloc'd object, plain pointer arithmetic there is UB, and clang
 // -O3 -flto folds such loads to garbage. Round-tripping the address through
 // an integer and copying the bytes out keeps the read alive.
-inline Header HeaderOf(void* ptr)
+inline Header RawHeaderOf(void* ptr)
 {
     Header header{};
     const uintptr_t address = reinterpret_cast<uintptr_t>(ptr) - kHeaderOffset;
     const void* mirror = reinterpret_cast<const void*>(address);
     std::memcpy(&header, mirror, sizeof(header));
+    return header;
+}
+
+inline Header HeaderOf(void* ptr)
+{
+    Header header = RawHeaderOf(ptr);
+    if (header.traceId != kInvalidTraceId)
+    {
+        header.traceId &= ~(1U << 31); // strip the skipped flag (trace_id.h): a skipped block carries it and no id
+    }
     return header;
 }
 
@@ -149,6 +163,12 @@ inline size_t OrdinaryUsableSize(void* ptr)
 // True when the profiler is injected: malloc resolves into libmemhawk.
 inline bool HooksActive()
 {
+#if ITEST_SANITIZER_ALLOCATOR
+    // The runtime of an ASan or TSan build defines malloc in the executable and serves it
+    // from its own allocator, whatever LD_PRELOAD lists: the profiler's definitions are
+    // shadowed and its hooks are never reached.
+    return false;
+#else
     static const bool cached = [] {
         Dl_info info{};
         if (dladdr(reinterpret_cast<void*>(&malloc), &info) == 0)
@@ -158,6 +178,7 @@ inline bool HooksActive()
         return info.dli_fname != nullptr && std::strstr(info.dli_fname, "libmemhawk") != nullptr;
     }();
     return cached;
+#endif
 }
 
 // Only meaningful when HooksActive(): a fresh block must carry a real trace id.
@@ -190,6 +211,7 @@ inline bool GuardLoadedAfterProfiler()
         int profiler = -1;
         int guard = -1;
     };
+
     static const bool cached = [] {
         PhdrOrder order;
         dl_iterate_phdr(
@@ -245,6 +267,15 @@ inline void CheckMode(Mode expected)
                       env != nullptr ? env : "<unset>");
         Fail(message, __FILE__, __LINE__);
     }
+#if ITEST_SANITIZER_ALLOCATOR
+    if (expected != Mode::Baseline)
+    {
+        FailFormatted(__FILE__, __LINE__,
+                      "expected mode %s, but the %s runtime of this executable serves malloc itself: the profiler's "
+                      "hooks cannot be reached",
+                      ModeName(expected), ITEST_SANITIZER_RUNTIME);
+    }
+#endif
     if (!looksRight)
     {
         // the mode name matches, but the process does not look like it
@@ -376,7 +407,7 @@ inline void CheckBlock(void* ptr, size_t size, size_t alignment, size_t note, bo
 
     if (!preserved && !GuardLoadedAfterProfiler())
     {
-        ICHECK(OrdinaryUsableSize(static_cast<unsigned char*>(ptr) - offset) >= offset + size,
+        ICHECK(OrdinaryUsableSize(static_cast<uint8_t*>(ptr) - offset) >= offset + size,
                "the usable size of the raw block is smaller than offset + size");
     }
 }

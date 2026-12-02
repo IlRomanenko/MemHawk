@@ -2,12 +2,18 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 add_contract_binary(contract_aligned_realloc workloads/aligned_realloc.cpp)
 add_contract_matrix(aligned_realloc)
+# glibc, jemalloc and heaptrack accept an aligned_alloc size that is not a multiple
+# of the alignment. The sanitizer runtimes reject the call.
+skip_under_sanitizers(contract_aligned_realloc)
 
 add_contract_binary(contract_alloc_contract workloads/alloc_contract.cpp)
 # heaptrack exports none of free_sized, free_aligned_sized, memalign, pvalloc,
 # reallocarray, malloc_usable_size, and jemalloc does not export reallocarray:
 # glibc's own functions serve those calls.
 add_contract_matrix(alloc_contract)
+# Its aligned_alloc cases pass sizes that are not multiples of the alignment, as
+# aligned_realloc does.
+skip_under_sanitizers(contract_alloc_contract)
 
 # jemalloc 5.4.0 serves pvalloc(0) from an 8-byte size class once its small
 # bins are in use: measured at offset 64 in a page, usable size 8. glibc,
@@ -23,6 +29,9 @@ add_contract_matrix(alloc_sizes)
 add_contract_binary(contract_cpp_new_delete workloads/cpp_new_delete.cpp)
 add_contract_matrix(cpp_new_delete)
 add_contract_matrix(cpp_new_handler TARGET contract_cpp_new_delete ARG --new-handler)
+# An oversized throwing new must throw std::bad_alloc. The sanitizer runtimes stop
+# the process with an out-of-memory report instead.
+skip_under_sanitizers(contract_cpp_new_delete contract_cpp_new_handler)
 
 add_contract_binary(contract_libc_allocators workloads/libc_allocators.cpp)
 # Neither jemalloc nor heaptrack exports reallocarray: glibc's wrapper calls
@@ -75,6 +84,16 @@ register_contract(contract_selfcheck_perturb TARGET contract_selfcheck ARG pertu
 # crash of its own.
 register_contract(contract_selfcheck_double_free TARGET contract_selfcheck
     ARG double_free EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^judge: double free: the child died from signal 6")
+# Neither holds under the sanitizer runtimes: they do not fill a fresh block as
+# MALLOC_PERTURB_ makes glibc do, and a double free does not abort.
+skip_under_sanitizers(contract_selfcheck_perturb contract_selfcheck_double_free)
+# Exercise the default limit even if the caller set ITEST_CORE_DUMPS.
+register_contract(contract_selfcheck_core_limit TARGET contract_selfcheck
+    ENV --unset=ITEST_CORE_DUMPS ARG core_limit EXPECT_EXIT 0 EXPECT_DIAGNOSTIC "^selfcheck: core dump limit is 0")
+# Any other value than 0 or 1 is refused before a case runs.
+register_contract(contract_selfcheck_core_dumps_value TARGET contract_selfcheck
+    ARG pattern ENV ITEST_CORE_DUMPS=yes EXPECT_EXIT 1
+    EXPECT_DIAGNOSTIC "^FAIL contract_selfcheck: ITEST_CORE_DUMPS must be 0 or 1")
 
 # A DT_NEEDED library registers these handlers before a preloaded allocator.
 add_library(contract_early_handlers SHARED workloads/fork_handlers_lib.cpp)
@@ -107,10 +126,16 @@ add_contract_matrix(fork_busy KNOWN_DEFECTS heaptrack)
 add_library(itest_reusable_plugin MODULE workloads/plugin_reusable.cpp)
 add_contract_binary(contract_dlopen_threads workloads/dlopen_threads.cpp)
 add_dependencies(contract_dlopen_threads itest_reusable_plugin)
-# Heaptrack 1.5.0 reached the 30-second timeout on the sixth repetition of
-# this concurrent load/unload workload. Successful repetitions took <0.1 s.
-add_contract_matrix(dlopen_threads KNOWN_DEFECTS heaptrack
-    ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
+# Heaptrack 1.5.0 intermittently times out during concurrent load and unload.
+set(dlopen_threads_env "ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>")
+if(TSAN)
+    # ThreadSanitizer does not see the lock of the loader, so the destructor that the
+    # last dlclose runs looks like a race with the calls of the other threads into the
+    # plugin. The file names the plugin's module: that matches without a symbolizer too.
+    list(APPEND dlopen_threads_env
+        "TSAN_OPTIONS=allocator_may_return_null=1:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan_reusable_plugin.supp")
+endif()
+add_contract_matrix(dlopen_threads KNOWN_DEFECTS heaptrack ENV ${dlopen_threads_env})
 
 add_library(itest_tls_plugin_lib MODULE workloads/tls_plugin_lib.cpp)
 add_contract_binary(contract_tls_plugin workloads/tls_plugin.cpp)
@@ -125,4 +150,21 @@ add_test(NAME contract_missing_allocator
         "-Dworkload=$<TARGET_FILE:contract_realloc_threads>"
         "-Doutput_dir=${ITEST_OUTPUT_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_missing_allocator.cmake")
-set_tests_properties(contract_missing_allocator PROPERTIES TIMEOUT 30 LABELS contract)
+set_tests_properties(contract_missing_allocator PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS contract)
+
+# ITEST_EXPECT_ALLOCATOR=sanitizer names the runtime of an ASan or TSan build. Without
+# such a runtime the expectation is refused; with one, the expectation of libc is.
+# The ENV entry repeats ITEST_EXPECT_ALLOCATOR after the value the registration sets;
+# the later assignment wins.
+if(ITEST_SANITIZER_BUILD)
+    register_contract(contract_sanitizer_refuses_libc TARGET contract_realloc_threads
+        ENV "ITEST_EXPECT_ALLOCATOR=libc" EXPECT_EXIT 1
+        EXPECT_DIAGNOSTIC "^FAIL contract_realloc_threads: malloc provider mismatch: [A-Za-z]+Sanitizer serves malloc")
+else()
+    register_contract(contract_sanitizer_without_runtime TARGET contract_realloc_threads
+        ENV "ITEST_EXPECT_ALLOCATOR=sanitizer" EXPECT_EXIT 1
+        EXPECT_DIAGNOSTIC "^FAIL contract_realloc_threads: malloc provider mismatch: expected the sanitizer runtime in the executable")
+endif()
+
+# register_exit_order_case can register the profiler's modes from here as well.
+disable_profiler_registrations_under_sanitizers()

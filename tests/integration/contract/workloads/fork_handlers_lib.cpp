@@ -1,6 +1,7 @@
 #include "direct_block.h"
 #include "fork_handlers.h"
 
+#include <cstdint>
 #include <pthread.h>
 
 namespace
@@ -10,7 +11,7 @@ using itest::workload::DirectBlock;
 using itest::workload::FailInLibrary;
 
 constexpr size_t kBlockSize = 70000;
-constexpr unsigned char kPattern = 0xB6;
+constexpr uint8_t kPattern = 0xB6;
 constinit DirectBlock g_block;
 unsigned int g_prepares = 0;
 unsigned int g_parents = 0;

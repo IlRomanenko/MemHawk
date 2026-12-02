@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <unistd.h>
 
@@ -17,7 +18,7 @@ int RunForkHandlers()
 {
     constexpr unsigned int kRounds = 50;
     constexpr size_t kChildBlockSize = 129;
-    constexpr unsigned char kChildPattern = 0xD2;
+    constexpr uint8_t kChildPattern = 0xD2;
     ICHECK(CheckForkHandlerCounts(0, 0, 0), "the starter fork-handler counts are wrong");
     neighbours::Allocate();
 

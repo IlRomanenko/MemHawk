@@ -1,0 +1,12 @@
+# ThreadSanitizer suppressions of contract_dlopen_threads.
+#
+# The dynamic loader serializes dlopen and dlclose with a lock of its own, which
+# ThreadSanitizer does not see. It therefore cannot know that the destructor run by the
+# last dlclose of the plugin happens after the calls of the other threads into it: each
+# thread holds its dlopen reference until after its call, and the loader runs the
+# destructor only when the last reference goes. The threads of the workload unload and
+# reload the plugin while other threads load it and call into it, so the plugin's
+# constructor, destructor and check look like a race on its canary object g_canary.
+#
+# The pattern names the plugin's module, which matches without a symbolizer.
+race:libitest_reusable_plugin.so

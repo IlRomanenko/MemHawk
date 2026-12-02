@@ -1,5 +1,5 @@
-#include "itest_support.h"
 #include "../contract/workloads/dl_iter_phdr.h"
+#include "itest_support.h"
 
 int main()
 {

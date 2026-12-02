@@ -1,7 +1,7 @@
 # `memhawk/` — the profiler-specific suite
 
 The tests in this directory check MemHawk's own mechanics: the 16-byte header in front of every block and the `traceId` in it, the run modes, the guard allocator, the pre-init path and the linked binary.
-Black-box only: the on-block header layout is mirrored from `source/memhawk/src/impl/alloc_info.h` instead of including it (pinned by a `static_assert`), and the untouched glibc allocator is resolved through `dlvsym(RTLD_NEXT, name, "GLIBC_2.2.5")`, so the tests always see the allocator underneath the profiler.
+Black-box only: the on-block header layout is mirrored from `source/memhawk/src/impl/alloc_info.h` instead of including it (only the mirror's size is pinned, by a `static_assert`), and the untouched glibc allocator is resolved through `dlvsym(RTLD_NEXT, name, "GLIBC_2.2.5")`, so the tests always see the allocator underneath the profiler.
 
 The workload bodies are shared with `contract/`: one source per workload, compiled once against the neutral support header there and once against the profiler layer here (`memhawk/itest_support.h`, which defines the two ledger hooks and then includes the neutral header).
 What a workload asserts about the allocation contract is described in `contract/README.md`; this README describes what the profiler suite adds to it and how it runs.
@@ -13,7 +13,8 @@ ctest --test-dir out/build/ReleaseWithTests -R "^itest_" --output-on-failure
 ```
 
 The entries cover shared workloads, glibc symbol binding, the pre-init path, the linked binary, recorded profiles, and test controls.
-Every registration carries `TIMEOUT 30` and `itest`. The mode labels identify the active instrumentation where present. Cases labelled `known-defect` run locally by default and show as disabled when `MEMHAWK_SKIP_KNOWN_DEFECTS` is on.
+Every registration carries `TIMEOUT 30`, or `TIMEOUT 300` in an ASan or TSan build, and `itest`. The mode labels identify the active instrumentation where present. Cases labelled `known-defect` run locally by default and show as disabled when `MEMHAWK_SKIP_KNOWN_DEFECTS` is on.
+In an ASan or TSan build every registration here is listed as disabled with the label `sanitizer-no-preload`: the executable's runtime serves malloc, and a preloaded profiler would crash in the loader (see the top-level README).
 
 One workload's every registration:
 
@@ -39,7 +40,7 @@ CMake sets, per registration:
 
 - `ITEST_MODE` — the mode the process must look like;
 - `MEMHAWK_OPTS` — `logging.log_level=5:logging.main_log=false` plus the per-test profile file name under the build tree (`tests/integration/output/<test name>.binpb`);
-- `MALLOC_PERTURB_=165` — and nothing else. `MALLOC_CHECK_` was dropped on 2026-11-26: on glibc 2.44 it loads nothing unless `libc_malloc_debug.so.0` is preloaded by hand, with that library active it makes the plain-glibc contract run fail (`aligned_alloc(0, 32)` returns null without `EINVAL`), and stacked after the profiler it never sees a raw block.
+- `MALLOC_PERTURB_=165` — the value glibc uses for its memory fill.
 
 Two preload variants move glibc's allocator onto its slow paths through tunables:
 
@@ -62,6 +63,8 @@ One binary serves every matrix mode: its `main` takes the mode from the environm
 | `linked` | no preload; the binary is linked against `libmemhawk` | hooks active, profiler tracking |
 | `baseline` | no preload | hooks not active — no registration uses it today: the contract suite's plain-glibc runs are the without-profiler proof now |
 
+`itest_profile_sampling` is the one workload that does not call `CheckMode`: under sampling a skipped block carries no trace id, so `ProfilerTracking` would report a tracking profiler as absent. It requires the hooks to be active, and its header check fails for a block the profiler did not record.
+
 "Hooks active" is detected with `dladdr` on `malloc`: the defining object's name must contain `libmemhawk`.
 "Profiler tracking" rests on the `traceId` in the header of a freshly allocated block: `0` when the profiler is absent, `InvalidTraceId` for a pre-init block, at least `1` when the block is tracked.
 "Guard loaded after the profiler" rests on load order: one `dl_iterate_phdr` pass must find `libitest_guardalloc` after `libmemhawk`.
@@ -78,7 +81,7 @@ Every workload tracks its live blocks in the neutral ledger (a fixed static tabl
 The profiler layer hooks the ledger at the two points the neutral header defines:
 
 - the note hook stores, at registration, the header offset the profiler must carry for that block: `RawOffset(alignment)` — 16 for an alignment of at most 16, otherwise the alignment. The note travels with the entry across `Reallocated`, which is what makes an aligned block that goes through `realloc` checkable: the profiler keeps the block's old offset in its header while the block's required alignment drops to the allocator's own, so a hook that derived the offset from the new alignment would fail a correct header;
-- the per-block hook runs after the ledger's own pattern and alignment checks, on every registered block, and — when the hooks of the profiler are active — verifies the 16-byte header mirrored from `alloc_info.h` (`size`, `offset`, `traceId`, pinned by a `static_assert`):
+- the per-block hook runs after the ledger's own pattern and alignment checks, on every registered block, and — when the hooks of the profiler are active — verifies the 16-byte header mirrored from `alloc_info.h` (`size`, `offset`, `traceId`; only the mirror's size is pinned by a `static_assert`):
   - `size` equals the requested size — for a preserved block, whose real size could not be observed when it was allocated, it is at least the size the ledger recorded;
   - `offset` equals the entry's note;
   - the header itself, `ptr - offset`, is 16-aligned;
@@ -93,7 +96,7 @@ Two rules are relaxed on purpose:
 - After a block has been through `realloc`, only 16-byte alignment is asserted: plain glibc loses the extended alignment too. The header's offset is still checked, against the note the old entry carried over.
 
 What this judge cannot see: writes that stay inside a block's allocator slack (glibc's usable size legitimately reaches into the next chunk's `prev_size` field; under `guard`, the rounding of the profiler's raw blocks is the guard's to check), and a block whose header was already corrupted before the first check of the workload — which is what the `itest_selfcheck_header` control is for.
-The header mirror can drift from `source/memhawk/src/impl/alloc_info.h`; a drift shows up as a failing header check whose message names the mirror.
+The header mirror can drift from `source/memhawk/src/impl/alloc_info.h`: only its size is pinned at compile time, so a field that moves or changes its type shows up as a failing header check at run time (an offset or a size that does not match), not as a compile error.
 
 ### Hardened glibc
 
@@ -132,7 +135,7 @@ Every raw allocation costs one `mmap` and one `munmap`, so only workloads with s
 
 ## The workloads
 
-Sixteen of this suite's binaries run a shared workload body under the profiler — the linked binary among them, with the profiler linked in rather than preloaded — and four run workloads that have no shared body: the pre-init path, the glibc binding check and the two recorded-profile workloads.
+Twenty-two of this suite's binaries run a shared workload body under the profiler — the linked binary among them, with the profiler linked in rather than preloaded — and the others run workloads that have no shared body: the pre-init path, the glibc binding check, the bootstrap `realloc(p, 0)` check and the recorded-profile workloads.
 The table below lists both kinds; `contract/README.md` describes what the shared bodies assert about the allocation contract.
 
 | Workload | Binary | Registrations |
@@ -146,31 +149,35 @@ The table below lists both kinds; `contract/README.md` describes what the shared
 | `glibc_bindings` | `itest_glibc_bindings.cpp` | `preload`, `excluded`, `guard`, wrong-provider control |
 | `preinit_alloc` | `itest_preinit_alloc.cpp` | `preload`, `tcache0`, `guard` |
 | `profile_record` | `itest_profile_record.cpp` | `preload`: the registration `itest_profile_record` |
-| the recorded-profile checks, scenarios `handoff` and `batch` | `itest_profile_record.cpp` (handoff), `profile/itest_profile_batch.cpp` (batch) | `preload`: the registrations `itest_profile_proto_handoff` and `itest_profile_proto_batch` |
+| protobuf recording | `itest_profile_record.cpp` (handoff), `profile/itest_profile_batch.cpp` (batch), `profile/itest_profile_sampling.cpp` (sampling) | `preload`: `itest_profile_proto_handoff`, `itest_profile_proto_batch`, `itest_profile_proto_sampling` |
 | `dlopen` | `itest_dlopen.cpp` | `preload`, `tcache0`, `guard` |
 | `threads_handoff` | `itest_threads_handoff.cpp` | `preload`, `tcache0`, `guard` |
 | `fork_cases` | `itest_fork_cases.cpp` | `preload`, and `preload` with the mmap tunables |
 | `fork_process`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads` | one binary each | `preload` only, labelled `itest` |
 | `pvalloc_zero` | `itest_pvalloc_zero.cpp` | `preload`, `guard` |
+| `fork_handlers` | `itest_fork_handlers.cpp` | `preload` only, without the proto writer; known defect |
+| `exit_order` | `itest_exit_order.cpp` | `preload` and `guard`, each returning from `main` and calling `exit()` |
+| `fork_busy` | `itest_fork_busy.cpp` | `preload` only, with one profile per exec'd child |
+| `dlopen_threads` | `itest_dlopen_threads.cpp` | `preload`, `guard`; both known defects: they reach the 30-second timeout |
+| `tls_plugin` | `itest_tls_plugin.cpp` | `preload`, `guard` |
+| `realloc_threads` | `itest_realloc_threads.cpp` | `preload`, `guard` |
 | `selfcheck` | `itest_selfcheck.cpp` | the controls below |
 
-The registration lists are the ones each workload has; a mode that is not listed was never registered for that workload, and `baseline` was dropped from all of them — the contract suite's plain-glibc runs are that proof now, in binaries that cannot know the profiler.
+The contract suite provides the plain-glibc baseline.
 `libc_allocators` has no `mmap` variant on purpose: with the tunables, every neighbour block past 4096 bytes becomes an isolated mapping that no libc allocation can touch, so the damage the workload looks for cannot be seen there at all.
 `threads_handoff` has no `mmap` variant because every block of that workload stays far below the tunable's threshold, so the isolated-mapping paths would never be reached.
 `tcache0` is registered where it earns its place: `libc_allocators`, `threads_handoff` and `dlopen` use it because glibc then really fills freed memory (it skips the fill for chunks of up to about 1 KiB that go to the tcache), so a libc call or a cross-thread release that keeps reading a released buffer is seen there.
 
-Three of the shared bodies take profiler-specific input or carry profiler-specific assertions in files of their own:
+These shared workloads take profiler-specific input or have additional profiler checks.
 
 - **`itest_alloc_sizes_profiler.cpp`** — the part of the allocation-size workload that was measured to hold for glibc and MemHawk and for neither jemalloc nor heaptrack: its `.preinit_array` section, which checks the overflow arithmetic of the pre-init path on the way; the overflowing `valloc` and `pvalloc`, which must fail with `ENOMEM` (jemalloc serves `pvalloc(SIZE_MAX)` with a small block and returns null without touching `errno` for the other two); the full `posix_memalign` overflow check, whose `errno` half is MemHawk's own; and the two rejections caused by the width of the profiler's 32-bit offset field — an alignment of 2^32 must fail, which glibc 2.44 would happily serve.
   The shared body keeps the checks that hold for every allocator.
-- **`fork_cases`** — the profiler-aware `main` reads the three variables the registration provides and requires all three: `ITEST_CHILD_MEMHAWK_OPTS` (the children's full `MEMHAWK_OPTS`: its `logging.log_dir` names `ITEST_CHILD_OUT` and passes no file name, so the profiler's default name puts each child's profile inside that directory), `ITEST_CHILD_OUT` (the directory the children's profiles go to), and `ITEST_PROFILE` (the parent's `.binpb`, which must lie outside that directory).
-  The parent stats its own profile across the forks (it must never shrink), empties the children's directory first and checks, once every child is gone, that it holds at least three non-empty profiles: the exec'd child, and one shell process for each of `system` and `popen` (`true` is a shell builtin, so the shells create no further process).
-  The `_exit` children of the plain forks write nothing, by design.
-  The exec'd child keeps the parent's `argv[0]`.
-  The profiler registers its own atfork handlers in its constructor, before `main`; glibc runs `prepare` handlers in reverse registration order and parent and child handlers in registration order, so the test's own handlers — registered later — allocate in `prepare` before the profiler takes its locks, and in `parent`/`child` after it released them.
+- **`fork_cases`** — `check_fork_profiles.cmake` creates a fresh directory per run with separate paths for the parent's profile and the children's profiles. The script keeps profiles from failed runs. The workload compares the original prefix of the parent's profile before and after the first three cases. It requires startup frames from the shells launched by `system` and `popen`, which may exit via `_exit()`. It requires a later snapshot from the exec'd test binary, identified by the filename that uses the parent's `argv[0]`.
+  The profiler registers its atfork handlers before `main`. The test's later handlers run before the profiler takes its locks in `prepare` and after it releases them in `parent` and `child`.
+- **`fork_busy`** — uses the same script and requires one `memhawk_exe_<pid>_protobuf.binpb` with a post-startup snapshot per exec'd child. Children that call `exit()` without exec exercise profiler shutdown after fork with no tracking worker.
 - **`pvalloc_zero`** — the same body as the contract suite's, registered here under `preload` and `guard`: the profiler must page-align `pvalloc(0)` too, with the same 64 small blocks live that make jemalloc fail the case.
 
-Four of this suite's binaries run workloads that have no shared body — the pre-init path, the glibc binding check and the two recorded-profile workloads; without the profiler there is nothing for those four to check:
+Profiler-specific workloads also cover initialization, symbol bindings and recorded profiles.
 
 - **`itest_preinit_alloc`** — the pre-init path and the hand-over: a function in `.preinit_array` allocates with `malloc`, `calloc`, `aligned_alloc`, `posix_memalign`, `valloc` and `pvalloc` before the profiler's constructor runs, so every block takes the profiler's `mmap` fallback and carries the `InvalidTraceId` marker.
   After initialization the test registers the blocks with `TrackPreserve`, checks pattern, alignment and header (the offset is the value the block's family fixes — 16, or the alignment), reads `malloc_usable_size`, grows and shrinks them (the first `realloc` hands each block over to the tracked path, the second is an ordinary tracked-to-tracked one), interleaves them with fresh tracked blocks, and frees the one untouched block still carrying the marker.
@@ -182,34 +189,42 @@ Four of this suite's binaries run workloads that have no shared body — the pre
 - **`itest_profile_record`** — what the profiler writes about four blocks, read back from its text summary: the workload allocates a retained 1 MiB block, hands a 2 MiB block to another thread to free, and grows a 3 MiB block to 4 MiB, then prints the four trace ids.
   The registration — a CMake script, `check_profile_record.cmake` — runs the preloaded child in a fresh directory of its own, requires the four distinct ids on stdout, and reads the final summary: the external `ByTotalCount` rows of the four traces must show exactly 1 MiB live for the retained block, zero live blocks for the cross-thread free and for the original realloc block, exactly 4 MiB live for the grown one, and one allocation per row.
   The per-trace checks exclude the profiler's incidental runtime allocations from the expected counts.
-- **`profile/itest_profile_proto_handoff`, `profile/itest_profile_proto_batch`** — the same idea against the protobuf format, decoded with the production reader: a checker binary (`profile/itest_profile_proto_check.cpp`, linked against the generated proto sources) compares, for each workload trace, the live bytes, live allocations, live overhead, lifetime allocation count and lifetime allocated bytes with the expected values, and reconstructs the trace table to compare its sum with the process total in every recorded snapshot.
+- **`itest_profile_proto_handoff`, `itest_profile_proto_batch`** — the checker binary reads the framed, Zstd-compressed messages using the generated protobuf types. It compares each workload trace's live bytes, live allocations, live overhead, lifetime allocation count and lifetime allocated bytes with the expected values. In every snapshot it compares the reconstructed sum of all traces with the process totals.
   The handoff scenario records the `itest_profile_record` workload; the batch scenario records `profile/itest_profile_batch.cpp`, whose four allocations of 19, 257, 4099 and 8197 bytes at one call site must share one trace id, then partial-frees them, fails an oversized `realloc` on the first, retains a `posix_memalign(256, 513)` block, and releases a `calloc` block through `realloc(p, 0)` — the outcome the binding test pins, exercised here for its accounting.
   Both registrations run the workload through `profile/check_profile_proto.cmake`, which gives the run a directory of its own and removes it afterwards.
-- **`itest_linked_binary`** — the shared contract workload, with the profiler linked into the binary instead of preloaded: the four workloads above have no shared body, this one does.
+- **`itest_profile_proto_sampling`** — runs `profile/itest_profile_sampling.cpp` at an interval of 32 bytes. It makes 2048 allocations of 0 or 24 bytes, each followed by a deliberately failing `realloc` and a successful one. Every fourth replacement stays live, and a second thread frees the rest.
+  The workload checks every block header, requires a sampled zero-byte request and all four transitions between skipped and sampled, and accepts 639 to 815 sampled requests out of 1365 requests of 24 bytes. The bounds are nearly five standard deviations from the expected count of 728.
+  It then prints a ledger of the weights it expects for the blocks the profiler did select, and the checker requires each trace's five counters to match exactly: the ledger keeps the weights in units of 1 / 512 like the profiler, whose scale the registration pins, and rounds them the same way.
+  The profiler rounds each count per trace and rounds the process total independently. The checker allows half a unit per trace, rounded down, for each of the two scaled count fields. It compares the three byte fields exactly.
+- **`itest_profile_fork_child`** — with the text writer enabled, checks that a child that forks without exec leaves no separate profile. The parent allocates one 1 MiB block and forks.
+  The child allocates a block of its own, resizes and frees it, frees the block it inherited from the parent, and leaves through `exit()`, which runs the profiler's shutdown in the child. The parent requires that its own block is untouched. Whether the child tracks its blocks is not asserted.
+  The script `profile/check_profile_fork_child.cmake` requires the parent's PID and trace id and the child's PID on stdout, that the run directory holds no file of the child's, and that the last dump of the parent's summary shows the parent's block live exactly once.
+- **`itest_linked_binary`** — runs the shared allocation contract workload with the profiler linked into the binary.
   The constructor order differs: the C++ runtime's constructors run before the profiler's, so their allocations take the pre-init path.
   Runs in `linked` only — a preloaded guard library would come first in the search order and take over the binary's `malloc`.
 
 ## Controls
 
-Nine registrations exist to prove the judges, the mode guard and the provider check, not the profiler: each one commits a mistake, or checks that an instrument is switched on, and passes only when the suite notices.
-Eight of the nine exercise intentional failures. Four require the check's `FAIL ...` line and exit 1. Four require the fork judge's `judge: ...` line and exit 0 after the child fails in the expected way.
-The ninth passes with exit status 0 while its instrument works.
+Ten registrations exist to prove the judges, the mode guard, the provider check and the core dump policy, not the profiler: each one commits a mistake, or checks that an instrument is switched on, and passes only when the suite notices.
+Eight of the ten exercise intentional failures. Four require the check's `FAIL ...` line and exit 1. Four require the fork judge's `judge: ...` line and exit 0 after the child fails in the expected way.
+The other two pass with exit status 0 while their instrument works.
 A red control is therefore not a finding about the profiler: it is a broken judge, or a profiler that let the mistake through.
 
 - `itest_selfcheck_pattern` (`preload`) — flips one byte of a tracked block.
   It passes when the ledger exits 1 and prints `FAIL itest_selfcheck: pattern`.
 - `itest_selfcheck_perturb` (`preload`) — the positive control for `MALLOC_PERTURB_`: every byte of a fresh 5000-byte block must be `0x5A` (165 xor 255).
-  It is the one control that passes with exit status 0 while its instrument works, and turns red when the byte fill is missing.
+  It passes with exit status 0 while its instrument works, and turns red when the byte fill is missing.
+- `itest_selfcheck_core_limit` (`preload`) — the core dump policy of `itest::Init()` with the profiler loaded: the soft core dump limit is 0 after `Init`, and `ITEST_CORE_DUMPS=1` keeps the limit of the parent.
+  It passes only on `selfcheck: core dump limit is 0`; see "Core dumps" in `../README.md`.
 - `itest_selfcheck_header` (`preload`) — flips one byte of a tracked block's header `size` field, which the block's pattern never covers.
   It passes only on the `FAIL itest_selfcheck: the header size does not match` line: the proof that the profiler layer's per-block check is in use, not compiled out or skipped.
 - `itest_mode_mismatch` (`preload`) — the contract workload with the profiler preloaded but registered as `baseline` (the `ENV` entry comes after `ITEST_MODE` and overrides it).
   The process does not look like the mode it declares, so the workload must stop at its mode check; it passes only on the `FAIL itest_alloc_contract: expected mode` line.
-  This keeps in the suite a proof that used to exist only as a by-hand run.
 - `itest_glibc_bindings_wrong_provider` (`preload`) — the binding check with a real glibc address handed to its provider check on purpose; it passes only on the `FAIL itest_glibc_bindings: calloc resolved outside the malloc provider` line.
-- `itest_selfcheck_overflow_guard` (`guard`) — writes 64 bytes past a 40-byte block; the guard page must kill the child with `SIGSEGV` (11).
-- `itest_selfcheck_use_after_free_guard` (`guard`) — writes to a block after `free`; the guard has unmapped it, so the write must kill the child with `SIGSEGV` (11).
+- `itest_selfcheck_overflow_guard` (`guard`) — writes 64 bytes past a 40-byte block; the guard page must kill the child with `SIGSEGV` (11). The child writes one line to its stderr right before that write, and the judge requires it: the same signal from the step before does not pass.
+- `itest_selfcheck_use_after_free_guard` (`guard`) — writes to a block after `free`; the guard has unmapped it, so the write must kill the child with `SIGSEGV` (11), again after the line the child writes right before the write.
 - `itest_selfcheck_foreign_free_guard` (`guard`) — frees a block that the untouched glibc allocator handed out; the guard must abort the child with `SIGABRT` (6) after its own line, `itest_guardalloc: free of a pointer that was not allocated here 0x...`.
-- `itest_selfcheck_double_free` (`preload`) — frees a block twice without the guard; hardened glibc must abort the child with `SIGABRT` (6), after `free(): invalid pointer`.
+- `itest_selfcheck_double_free` (`preload`) — frees a block twice without the guard; hardened glibc must abort the child with `SIGABRT` (6). The judge requires the signal and no text; glibc's own message is `free(): double free detected in tcache 2`.
 
 ### How a crashing control is judged
 
@@ -226,7 +241,7 @@ The control requires both exit status 0 and the judge's diagnostic at the start 
 
 So a guard that is missing, a guard that lets the mistake through, and a crash of another kind all turn the control red.
 
-The selfcheck is split across the two suites: the cases `pattern`, `perturb` and `double_free` are one shared workload (`contract/workloads/selfcheck.cpp`), registered here under the names above and in `contract/` under plain glibc only, where the same three cases prove the neutral ledger, the perturb fill and glibc's double-free abort without a profiler in the process.
+The selfcheck is split across the two suites: the cases `pattern`, `perturb`, `double_free` and `core_limit` are one shared workload (`contract/workloads/selfcheck.cpp`), registered here under the names above and in `contract/` under plain glibc only, where the same cases prove the neutral ledger, the perturb fill, glibc's double-free abort and the core dump limit of `Init` without a profiler in the process.
 The guard cases and the `header` control exist only here.
 A guard case run by hand under a plain preload stops at its mode check — `expected mode guard` — before it forks; an unknown case name in this binary meets the mode check before the unknown-case message.
 
@@ -286,8 +301,8 @@ readelf -W --dyn-syms out/build/ReleaseWithTests/tests/integration/memhawk/itest
 | `memalign` | `itest_alloc_contract`: `CheckAlignedCase` (`memalign(4096, 100)`) |
 | `valloc` | `itest_alloc_contract`: `CheckAlignedCase`; `itest_preinit_alloc` (`.preinit_array`: `valloc(5000)`) |
 | `pvalloc` | `itest_alloc_contract`: `CheckAlignedCase`; `itest_pvalloc_zero`; `itest_preinit_alloc` (`.preinit_array`: `pvalloc(5000)`) |
-| `free_sized` | `itest_alloc_contract`: `CheckMiscCase` (compiled in for glibc 2.35 and later) |
-| `free_aligned_sized` | `itest_alloc_contract`: `CheckMiscCase` (compiled in for glibc 2.35 and later) |
+| `free_sized` | `itest_alloc_contract`: `CheckMiscCase`, through the name looked up in the running process |
+| `free_aligned_sized` | `itest_alloc_contract`: `CheckMiscCase`, through the name looked up in the running process |
 | `malloc_usable_size` | `itest_alloc_contract`: `CheckMiscCase` (`NULL` and a live block) and `CheckAlignedCase` (the `pvalloc` blocks); `itest_pvalloc_zero`; `itest_preinit_alloc` (a pre-init block) |
 
 `itest_alloc_sizes` drives `malloc`, `calloc`, `realloc`, `aligned_alloc`, `valloc`, `pvalloc` and `posix_memalign` again with oversized requests, on the pre-init path as well as after initialization — its shared body holds for every allocator, and `itest_alloc_sizes_profiler.cpp` adds the checks that hold for glibc and MemHawk alone.
@@ -313,12 +328,11 @@ No workload calls them by that name: `itest_glibc_bindings` looks them up by nam
 ## Known limits
 
 - `itest_dl_iter_phdr` has deadlocked in builds with `MEMHAWK_SELF_PROFILING` enabled. The default `ReleaseWithTests` build uses it off.
-- `itest_fork_handlers` exercises allocating handlers registered before MemHawk (audit A11). `itest_dlopen_threads` and its guard variant exercise concurrent plugin load and unload.
-- `itest_profile_fork_child` requires the PID-specific child profile to contain the child's live allocation after normal exit (audit A12).
-- `itest_profile_plugin_trace_loaded` and `itest_profile_plugin_trace_unloaded` require the profile to identify the plugin frame for the allocation, including after the module unloads (audit A13).
-- `itest_bootstrap_realloc_zero`, `itest_cpp_new_handler`, and the `itest_pvalloc_zero` variants assert host-compatible behavior in the bootstrap, C++ failure, and zero-size page allocation paths.
+- `itest_fork_handlers` exercises allocating handlers registered before MemHawk. `itest_dlopen_threads` and its guard variant exercise concurrent plugin load and unload.
+- `itest_profile_plugin_trace_loaded` and `itest_profile_plugin_trace_unloaded` require the profile to identify the plugin frame for the allocation, including after the module unloads.
+- `itest_cpp_new_handler` asserts the host-compatible C++ failure path: MemHawk's `operator new` throws without consulting the new handler.
 - `itest_selfcheck_double_free` can report `SIGSEGV` where the plain glibc control reports `SIGABRT`.
-- The shared workload exercises the sized-free APIs on glibc 2.43 and later. The `reallocarray` coverage also depends on how the host glibc routes the call to `realloc`.
+- The shared workload resolves MemHawk's sized-free functions at runtime. The `reallocarray` coverage depends on how the host glibc routes the call to `realloc`.
 
 ## Practical notes
 
@@ -330,7 +344,8 @@ A workload run from the shell does not get the environment its ctest registratio
 - `MEMHAWK_OPTS` — the logging settings and the output file name of the profile writer;
 - `MALLOC_PERTURB_=165`;
 - `GLIBC_TUNABLES` — set only by the `tcache0` and `mmap` variants, with one of the two values `glibc.malloc.tcache_count=0` or `glibc.malloc.mmap_threshold=4096:glibc.malloc.trim_threshold=8192`;
-- for some tests more: `ITEST_PLUGIN` and `ITEST_PLUGIN_BAD` for the dlopen workload (the workload itself derives the marker file's name from the plugin path); `ITEST_CHILD_MEMHAWK_OPTS`, `ITEST_CHILD_OUT` and `ITEST_PROFILE` for the fork workload, where the first names the second as `logging.log_dir` and passes no file name.
+- for the dlopen workload, `ITEST_PLUGIN` and `ITEST_PLUGIN_BAD`;
+- for the fork workloads, create an empty `ITEST_CHILD_OUT` for each run and set `ITEST_CHILD_MEMHAWK_OPTS` with that directory as `logging.log_dir`. Omit the child's filename so it uses the PID-based default. For `fork_cases`, set `ITEST_PROFILE` to the parent's profile path outside the child directory, matching the filename in the parent's `MEMHAWK_OPTS`.
 
 With the profiler preloaded and no `MEMHAWK_OPTS`, the profiler writes a profile file into the current directory.
 A hand run keeps its profile under the build tree, where the registrations put theirs:
