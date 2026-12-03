@@ -5,6 +5,7 @@ execute_process(
     TIMEOUT 5
     RESULT_VARIABLE status
     ERROR_VARIABLE error)
+
 if(NOT status STREQUAL "1" OR NOT error MATCHES "FAIL contract_realloc_threads: malloc provider mismatch:")
     message(FATAL_ERROR "Expected the missing allocator to be rejected with status 1, got ${status}\n${error}")
 endif()

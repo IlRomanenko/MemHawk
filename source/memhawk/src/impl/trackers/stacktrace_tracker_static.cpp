@@ -137,4 +137,14 @@ Stacktrace StaticStacktraceTracker::GetStacktrace(uint32_t traceId)
     return Stacktrace{reinterpret_cast<void**>(m_decompressedTrace.data()), size};
 }
 
+void StaticStacktraceTracker::LockUnsafe()
+{
+    m_mt.Lock();
+}
+
+void StaticStacktraceTracker::UnlockUnsafe()
+{
+    m_mt.Unlock();
+}
+
 } // namespace memhawk

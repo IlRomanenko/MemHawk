@@ -100,12 +100,21 @@ register_contract(contract_selfcheck_core_dumps_value TARGET contract_selfcheck
     ARG pattern ENV ITEST_CORE_DUMPS=yes EXPECT_EXIT 1
     EXPECT_DIAGNOSTIC "^FAIL contract_selfcheck: ITEST_CORE_DUMPS must be 0 or 1")
 
-# A DT_NEEDED library registers these handlers before a preloaded allocator.
+# A DT_NEEDED library registers these handlers from its constructor.
 add_library(contract_early_handlers SHARED workloads/fork_handlers_lib.cpp)
 target_link_libraries(contract_early_handlers PRIVATE Threads::Threads)
 add_contract_binary(contract_fork_handlers workloads/fork_handlers.cpp)
 target_link_libraries(contract_fork_handlers PRIVATE contract_early_handlers)
 add_contract_matrix(fork_handlers)
+
+add_contract_binary(contract_fork_handlers_early workloads/fork_handlers_early.cpp)
+target_link_libraries(contract_fork_handlers_early PRIVATE Threads::Threads)
+register_contract(contract_fork_handlers_early)
+if(ITEST_JEMALLOC)
+    register_contract(contract_fork_handlers_early_jemalloc TARGET contract_fork_handlers_early
+        PRELOAD "${ITEST_JEMALLOC}" ENV "MALLOC_CONF=tcache:true,prof:false,background_thread:false")
+    set_tests_properties(contract_fork_handlers_early_jemalloc PROPERTIES LABELS "contract;jemalloc")
+endif()
 
 # A needed DSO performs its allocation checks during ELF finalization.
 include(register_exit_order.cmake)

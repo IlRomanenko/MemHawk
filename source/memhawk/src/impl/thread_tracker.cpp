@@ -27,9 +27,13 @@ void ThreadTracker::LockedTracker::PrintTracker()
             ", deallocs: ", m_tracker.m_totalDeallocs);
 }
 
-void ThreadTracker::UnlockTrackerUnsafe()
+void ThreadTracker::LockUnsafe()
 {
-    // manually unlock tracker that can be locked
+    m_mt.lock();
+}
+
+void ThreadTracker::UnlockUnsafe()
+{
     m_mt.unlock();
 }
 

@@ -121,6 +121,16 @@ cmake --build build --parallel $(nproc)
 cmake --install build
 ```
 
+### Running the integration tests
+
+```bash
+cmake --preset ReleaseWithTests
+cmake --build out/build/ReleaseWithTests
+ctest --test-dir out/build/ReleaseWithTests -L '^(contract|itest)$' --output-on-failure
+```
+
+The profiler test README records the results and which cases carry the `known-defect` label. [Known defects and verification](tests/integration/memhawk/README.md#known-defects-and-verification) · [Integration test guide](tests/integration/README.md)
+
 ## Integration
 
 ### 1. Primary usage via LD_PRELOAD

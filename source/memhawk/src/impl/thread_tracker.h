@@ -65,7 +65,8 @@ public:
     }
 
     // Should be called only in PostFork
-    void UnlockTrackerUnsafe();
+    void LockUnsafe();
+    void UnlockUnsafe();
 
 private:
     SpinLock m_mt;

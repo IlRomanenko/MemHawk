@@ -29,7 +29,7 @@ public:
         Drain();
     }
 
-    std::unique_ptr<CallbackGuard> Register(std::function<void(void)> callback)
+    std::unique_ptr<CallbackGuard> Register(std::function<void()> callback)
     {
         auto callbackState = std::make_shared<CallbackState>(std::move(callback));
         {

@@ -118,25 +118,32 @@ void MemHawk::RegisterThread()
     }
     const RecursionGuard<AllocTag> guard;
 
+    // first access to the thread_local variable with non-trivial dtr will call cxa_thread_atexit
+    // that will take glibc dl_load_lock
+    // https://raw.githubusercontent.com/bminor/glibc/release/2.41/master/stdlib/cxa_thread_atexit_impl.c#L82-L121
+    // highly-unlikely but it can hang with concurrent dlopen+fork
+    // so it's necessary to register before locking m_thThrackersMt
+    auto& finalizer = gtl_trackerFinalizer;
+
     const absl::base_internal::SpinLockHolder lock(&m_thTrackersMt);
     if (!m_finishedTrackers.empty())
     {
         const auto trackerId = m_finishedTrackers.back();
         m_finishedTrackers.pop_back();
-        SetUpThreadTracker(m_thTrackers[trackerId].get());
+        SetUpThreadTracker(m_thTrackers[trackerId].get(), finalizer);
         return;
     }
     const auto trackerId = m_thTrackers.size();
     m_thTrackers.emplace_back(
         std::make_unique<ThreadTracker>(trackerId, *m_cfg.LruStackSize, *m_cfg.CollapseRecursionDepth, m_btTracker));
-    SetUpThreadTracker(m_thTrackers.back().get());
+    SetUpThreadTracker(m_thTrackers.back().get(), finalizer);
 }
 
-void MemHawk::SetUpThreadTracker(ThreadTracker* tracker)
+void MemHawk::SetUpThreadTracker(ThreadTracker* tracker, std::unique_ptr<OwnedGuards::CallbackGuard>& finalizer)
 {
     gtl_tracker = tracker;
     // set up non-trivial tracker finalizer
-    gtl_trackerFinalizer = m_trackerGuards.Register([this, tracker] { ReclaimTracker(tracker); });
+    finalizer = m_trackerGuards.Register([this, tracker] { ReclaimTracker(tracker); });
 }
 
 void MemHawk::ReclaimTracker(ThreadTracker* tracker)
@@ -260,22 +267,31 @@ void MemHawk::InvalidateModulesCache()
 
 void MemHawk::PreFork()
 {
-    // manually lock mutex for tracking worker
     m_mt.lock();
-    // manually lock mutex for thread registration
     m_thTrackersMt.Lock();
     m_trackerGuards.UnsafeLock();
-    // manually lock mutex for postponed allocations
+    for (auto& tracker: m_thTrackers)
+    {
+        tracker->LockUnsafe();
+    }
+    m_exitingThreadsTracker->LockUnsafe();
+    m_btTracker.LockUnsafe();
+    m_innerTracker->LockUnsafe();
+    m_innerBtTracker.LockUnsafe();
     m_postponedMt.Lock();
 }
 
 void MemHawk::ParentPostFork()
 {
-    // not necessary to change state of thread trackers,
-    // because all threads are preserved in parent process
-
-    // safe, because was locked in PreFork
     m_postponedMt.Unlock();
+    m_innerBtTracker.UnlockUnsafe();
+    m_innerTracker->UnlockUnsafe();
+    m_btTracker.UnlockUnsafe();
+    m_exitingThreadsTracker->UnlockUnsafe();
+    for (auto& tracker: m_thTrackers)
+    {
+        tracker->UnlockUnsafe();
+    }
     m_trackerGuards.UnsafeUnlock();
     m_thTrackersMt.Unlock();
     m_mt.unlock();
@@ -283,22 +299,14 @@ void MemHawk::ParentPostFork()
 
 void MemHawk::ChildPostFork()
 {
-    // unlock all thread trackers first
-    m_innerTracker->UnlockTrackerUnsafe();
-    m_exitingThreadsTracker->UnlockTrackerUnsafe();
-    for (auto& tracker : m_thTrackers)
-    {
-        tracker->UnlockTrackerUnsafe();
-    }
-    // safe, because was locked in PreFork
-    m_postponedMt.Unlock();
-    m_trackerGuards.UnsafeUnlock();
-    m_thTrackersMt.Unlock();
-    m_mt.unlock();
+    // unlock all mutexes in the same way as in the parent process
+    ParentPostFork();
     // recreate condvar and inner thread. Corresponding objects will be destroyed in the parent process; in the child
     // it's necessary to reinitialize them, otherwise there will be a deadlock during MemHawk destruction
     new (&m_cv) std::condition_variable{};
     new (&m_worker) std::thread{};
+
+    // TODO: start profiler thread
 }
 
 void MemHawk::ProcessPostponed()

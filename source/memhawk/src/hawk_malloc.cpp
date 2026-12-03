@@ -103,10 +103,12 @@ static ABSL_CONST_INIT std::atomic<bool> gl_dlInitialised = false;
 static ABSL_CONST_INIT std::atomic<bool> gl_memhawkReady = false;
 static ABSL_CONST_INIT MemHawk* gl_memhawk = nullptr;
 static ABSL_CONST_INIT UnwindConfig gl_unwind = {};
+// check if thread started fork preparation and should skip allocation tracking before fork finishes
+static ABSL_CONST_INIT thread_local bool gtl_isForkingThread = false;
 
 ABSL_ATTRIBUTE_ALWAYS_INLINE MemHawk* GetMemHawk()
 {
-    if (likely(gl_memhawkReady.load(std::memory_order_acquire)))
+    if (likely(gl_memhawkReady.load(std::memory_order_acquire) && !gtl_isForkingThread))
     {
         return gl_memhawk;
     }
@@ -159,17 +161,32 @@ bool CheckProgname(std::string_view prognameRegex)
 
 static void PreFork()
 {
-    gl_memhawk->PreFork();
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        memhawk->PreFork();
+    }
+    gtl_isForkingThread = true;
 }
 
 static void ParentPostFork()
 {
-    gl_memhawk->ParentPostFork();
+    gtl_isForkingThread = false;
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        memhawk->ParentPostFork();
+    }
 }
 
 static void ChildPostFork()
 {
-    gl_memhawk->ChildPostFork();
+    gtl_isForkingThread = false;
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        memhawk->ChildPostFork();
+    }
+    // disable allocation tracking in child
+    // TODO: reenable with writer thread recreation
+    gl_memhawkReady = false;
 }
 
 void LogTimezone()
@@ -206,6 +223,16 @@ void ConfigureLibunwind()
     asm volatile("" : : "r,m"(stacktrace) : "memory"); // NOLINT(portability-no-assembler)
 }
 
+void SetUpAtForkHandler()
+{
+    const auto res = pthread_atfork(PreFork, ParentPostFork, ChildPostFork);
+    if (res)
+    {
+        LogError("Failed to setup atfork handlers, abort"); // NOLINT(bugprone-lambda-function-name)
+        abort();
+    }
+}
+
 __attribute__((__constructor__)) void init_memhawk()
 {
     InitHooks();
@@ -228,7 +255,7 @@ __attribute__((__constructor__)) void init_memhawk()
         gl_memhawk->PostponedConstruct();
 
         // set up atfork handlers
-        pthread_atfork(PreFork, ParentPostFork, ChildPostFork);
+        SetUpAtForkHandler();
     }
     else
     {
@@ -295,6 +322,10 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackAllocation(void* userPtr, size_t userSize
         auto& trace = stacktrace.GetStacktrace();
         memhawk->TrackAlloc(*info, trace, stacktrace.IsExternal());
     }
+    else
+    {
+        info->SetSkipped();
+    }
 }
 
 ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackReallocation(void* userPtr, size_t userSize, uint32_t offset,
@@ -323,6 +354,10 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void TrackReallocation(void* userPtr, size_t userSi
         {
             memhawk->TrackRealloc(prev, *info, trace, stacktrace.IsExternal());
         }
+    }
+    else
+    {
+        info->SetSkipped();
     }
 }
 
@@ -686,11 +721,21 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE void* hawk_dlopen(const char* file, int mode)
     {
         hooks::InitDlHooks();
     }
+    // invalidate cache before calling dlopen because library can have init functions
+    // that will be called before returning execution from dlopen
     if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
     {
         memhawk->InvalidateModulesCache();
     }
-    return hooks::dlopen(file, mode);
+    const auto ptr = hooks::dlopen(file, mode);
+    // invalidate cache after dlopen finishes
+    if (auto memhawk = hooks::GetMemHawk(); likely(memhawk))
+    {
+        memhawk->InvalidateModulesCache();
+    }
+    // TODO: eliminate dlopen race with tagging each vptr by library where it was obtained
+    // and constructing local modules cache
+    return ptr;
 }
 
 ABSL_ATTRIBUTE_ALWAYS_INLINE int hawk_dlclose(void* handle)

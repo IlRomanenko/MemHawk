@@ -109,4 +109,14 @@ Stacktrace StacktraceTracker::GetStacktrace(uint32_t traceId)
     return Stacktrace{trace.data(), traceIt};
 }
 
+void StacktraceTracker::LockUnsafe()
+{
+    m_mt.Lock();
+}
+
+void StacktraceTracker::UnlockUnsafe()
+{
+    m_mt.Unlock();
+}
+
 } // namespace memhawk

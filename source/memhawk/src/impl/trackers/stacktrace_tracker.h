@@ -33,6 +33,9 @@ public:
 
     void Describe();
 
+    void LockUnsafe();
+    void UnlockUnsafe();
+
 private:
     static constexpr uint64_t InvalidEdgeId = std::numeric_limits<uint32_t>::max();
 

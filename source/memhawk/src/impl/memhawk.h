@@ -106,7 +106,7 @@ private:
 
     // Threads registration
     void RegisterThread();
-    void SetUpThreadTracker(ThreadTracker* tracker);
+    void SetUpThreadTracker(ThreadTracker* tracker, std::unique_ptr<OwnedGuards::CallbackGuard>& finalizer);
     void ReclaimTracker(ThreadTracker* tracker);
 
 private:

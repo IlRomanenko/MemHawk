@@ -1,5 +1,7 @@
 # `tests/integration/` — LD_PRELOAD integration tests for libmemhawk
 
+> AI assisted folder
+
 MemHawk ships as `libmemhawk.so` and is loaded into a process with `LD_PRELOAD`.
 The GoogleTest suite covers the profiler's internals: config validation, logging, the writers, the tracking structures.
 What no unit test can reach is the interception layer — the allocator and C++ `new`/`delete` entry points the profiler replaces, the 16-byte header it keeps in front of every block, the `mmap` fallback that serves allocations made before the profiler's constructor has run, and the loader hooks around `dlopen`/`dlclose`.
@@ -86,7 +88,7 @@ A shared body calls only the neutral ledger and asserts only what every correct 
 The neutral header calls two hooks, and defines them as no-ops unless the suite defined them before including it — that is how `memhawk/itest_support.h` adds the profiler's header checks to the same ledger without a second copy of it.
 The hooks, the ledger and the profiler layer are described in `contract/README.md` and `memhawk/README.md`.
 
-Twenty-two workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `pvalloc_zero`, `dlopen`, `dlopen_threads`, `threads_handoff`, `fork_cases`, `fork_process`, `fork_busy`, `fork_handlers`, `exit_order`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `tls_plugin`, `realloc_threads`, `thread_churn` and `selfcheck`.
+Twenty-three workloads are shared: `alloc_contract`, `alloc_sizes`, `aligned_realloc`, `cpp_new_delete`, `libc_allocators`, `pvalloc_zero`, `dlopen`, `dlopen_threads`, `threads_handoff`, `fork_cases`, `fork_process`, `fork_busy`, `fork_handlers`, `fork_handlers_early`, `exit_order`, `dl_iter_phdr`, `exit_call`, `not_joined_threads`, `rapid_threads`, `tls_plugin`, `realloc_threads`, `thread_churn` and `selfcheck`.
 `memhawk/` adds the glibc binding check, the pre-init path, the bootstrap `realloc(p, 0)` check, the recorded profiles (text and protobuf, with and without sampling, and the thread churn under its descriptor limit), the guard cases and `header` control of the selfcheck, and the linked binary, which runs the shared contract workload with the profiler linked in rather than preloaded.
 
 ## Running
@@ -96,7 +98,7 @@ cmake --preset ReleaseWithTests && cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -R "^(itest|contract)_" --output-on-failure
 ```
 
-Every registration carries `TIMEOUT 30`, or `TIMEOUT 300` in an ASan or TSan build, where process start-up is much slower.
+The default timeout is 30 seconds, or 300 seconds in an ASan or TSan build, where process start-up is much slower. `itest_fork_handlers_early` has a five-second timeout.
 
 The shared GitHub Actions workflow disables known defects and skips the external provider matrix. CTest lists known defects as `Not Run (Disabled)` and omits the jemalloc and Heaptrack contract variants. To reproduce that configuration locally:
 
@@ -106,7 +108,7 @@ cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -L '^(contract|itest)$' --output-on-failure
 ```
 
-Both options default to OFF. The local build registers the external variants when their preload libraries are installed. Set `MEMHAWK_SKIP_EXTERNAL_ITESTS=OFF` to restore them in an existing build. Bytehound runs through the [performance campaign runner](../perf/README.md).
+Both options default to OFF. The local build registers the external variants when their preload libraries are installed. Bytehound runs through the [performance campaign runner](../perf/README.md).
 
 To re-enable and run the known cases separately:
 
@@ -140,7 +142,7 @@ The `SanitizeAsan` and `SanitizeTsan` presets link the sanitizer runtime into ev
 
 - The contract registrations run against the runtime's allocator and expect `ITEST_EXPECT_ALLOCATOR=sanitizer`.
 - Every registration that loads the profiler keeps its name and labels, and is listed as disabled with the label `sanitizer-no-preload`.
-- The six cases that cannot pass under the sanitizer runtimes' allocator carry `skip-under-sanitizers` and are listed as disabled.
+- Cases that cannot pass under the sanitizer runtimes' allocator carry `skip-under-sanitizers` and are listed as disabled.
 - The jemalloc and Heaptrack variants are not registered.
 - An oversized allocation request returns null, as under glibc, through `allocator_may_return_null=1` in `ASAN_OPTIONS` or `TSAN_OPTIONS`.
 - Every registration carries `TIMEOUT 300`. `contract_fork_busy` forks 200 children: 68 s under TSan, 16 s under ASan, under a second in a plain build.

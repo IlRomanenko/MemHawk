@@ -36,6 +36,9 @@ public:
 
     size_t GetStorageSize();
 
+    void LockUnsafe();
+    void UnlockUnsafe();
+
 private:
     uint32_t InsertStacktraceUnlocked(absl::Span<void* const> span);
     absl::Span<const uint32_t> GetTraceSpan(uint32_t traceId);

@@ -203,12 +203,19 @@ set_tests_properties(itest_profile_record PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LA
 
 add_subdirectory(profile)
 
-# A needed library registers its allocating handlers before MemHawk.
+# A needed library registers its allocating handlers from its constructor.
 add_itest_binary(itest_fork_handlers ../contract/workloads/fork_handlers.cpp)
 target_link_libraries(itest_fork_handlers PRIVATE contract_early_handlers)
 register_variant(itest_fork_handlers itest_fork_handlers MODE preload
     OPTS memhawk.writers.proto_writer.enabled=false)
-mark_known_defect(itest_fork_handlers)
+
+# The executable registers before MemHawk's startup. Its prepare allocation
+# can reenter tracking while MemHawk still owns its fork locks.
+add_itest_binary(itest_fork_handlers_early ../contract/workloads/fork_handlers_early.cpp)
+target_link_libraries(itest_fork_handlers_early PRIVATE Threads::Threads)
+register_variant(itest_fork_handlers_early itest_fork_handlers_early MODE preload
+    OPTS memhawk.writers.proto_writer.enabled=false)
+set_tests_properties(itest_fork_handlers_early PROPERTIES TIMEOUT 5)
 
 include(../contract/register_exit_order.cmake)
 add_itest_binary(itest_exit_order ../contract/workloads/exit_order.cpp)
@@ -232,7 +239,6 @@ register_variant(itest_dlopen_threads itest_dlopen_threads MODE preload
     ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
 register_variant(itest_dlopen_threads_guard itest_dlopen_threads MODE guard
     ENV ITEST_REUSABLE_PLUGIN=$<TARGET_FILE:itest_reusable_plugin>)
-mark_known_defect(itest_dlopen_threads itest_dlopen_threads_guard)
 
 add_itest_binary(itest_tls_plugin ../contract/workloads/tls_plugin.cpp)
 add_dependencies(itest_tls_plugin itest_tls_plugin_lib)
