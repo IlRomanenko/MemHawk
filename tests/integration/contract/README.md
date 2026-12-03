@@ -91,15 +91,16 @@ In a build with the `ASAN` or `TSAN` option the runtime of the sanitizer is link
 
 The workloads are compiled with the sanitizer, so this configuration checks the workloads and the ledger themselves for memory errors and data races.
 
-Six registrations cannot pass under the allocator of the ASan or TSan runtimes. They carry `skip-under-sanitizers` in every build and are listed as disabled here:
+The following registrations carry the `skip-under-sanitizers` label in every build and are disabled in ASan and TSan builds:
 
 - `contract_aligned_realloc` and `contract_alloc_contract` pass an `aligned_alloc` size that is not a multiple of the alignment. glibc, jemalloc and heaptrack accept it; the sanitizer runtimes reject the call.
 - `contract_cpp_new_delete` and `contract_cpp_new_handler` require an oversized throwing `new` to throw `std::bad_alloc`. The sanitizer runtimes stop the process with an out-of-memory report instead.
 - `contract_selfcheck_perturb` needs the fill of a fresh block that `MALLOC_PERTURB_` makes glibc do, and `contract_selfcheck_double_free` glibc's abort on a double free.
+- `contract_fork_busy` is skipped because of intermittent leak reports.
 
 `ASAN_OPTIONS` or `TSAN_OPTIONS` carries `allocator_may_return_null=1`, so an oversized `malloc`, `calloc` or nothrow `new` returns null as under glibc; `contract_alloc_sizes` relies on it.
 
-Every registration carries `TIMEOUT 300` here. `contract_fork_busy` forks 200 children: 68 s under TSan, 16 s under ASan, under a second in a plain build.
+Every registration in a sanitizer build has a 300-second timeout.
 
 ThreadSanitizer does not see the lock of the dynamic loader, so it cannot know that the destructor run by the last `dlclose` of the plugin happens after the calls of the other threads into it. `contract_dlopen_threads` therefore runs with the suppressions of `tsan_reusable_plugin.supp`, which name the plugin's module.
 

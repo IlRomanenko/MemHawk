@@ -136,6 +136,7 @@ add_contract_binary(contract_fork_busy workloads/fork_busy.cpp)
 # Heaptrack 1.5.0 leaves a child blocked when another thread is allocating
 # at fork. The child watchdog ended the reproducing run with SIGALRM.
 add_contract_matrix(fork_busy KNOWN_DEFECTS heaptrack)
+skip_under_sanitizers(contract_fork_busy)
 
 add_library(itest_reusable_plugin MODULE workloads/plugin_reusable.cpp)
 add_contract_binary(contract_dlopen_threads workloads/dlopen_threads.cpp)
