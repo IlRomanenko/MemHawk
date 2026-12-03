@@ -37,7 +37,7 @@ impl FramesSubscription {
         let updated_names = std::mem::take(&mut self.updated_names);
         for (name, id) in updated_names {
             localized_names.push(LocalizedNameRow {
-                process_id: process_id,
+                process_id,
                 label_id: id.into(),
                 label: name.name,
                 location: name.location,
@@ -104,7 +104,7 @@ impl Processor {
         let processor = Self {
             process_id,
             sysroot,
-            click: click,
+            click,
             symbolizer: Arc::new(RwLock::new(Symbolizer::new(save_location))),
             localizer_sub: frames_sub.clone(),
             localizer: FrameLocalizer::new(frames_sub),
@@ -136,7 +136,7 @@ impl Processor {
         let processor = Self {
             process_id: state.process_id,
             sysroot: state.sysroot,
-            click: click,
+            click,
             symbolizer: Arc::new(RwLock::new(symbolizer)),
             localizer_sub: frames_sub.clone(),
             localizer: FrameLocalizer::restore(state.localizer_state, frames_sub),
@@ -220,7 +220,7 @@ impl Processor {
             localized_names,
             stacktraces,
         };
-        log::info!("Update: {:?}", &update);
+        log::info!("Update: {:?}", update);
 
         self.click.send(update).await?;
 
@@ -261,7 +261,7 @@ impl Processor {
             result.push(StacktraceRow {
                 process_id: self.process_id,
                 leaf_node_id: node_id.into(),
-                path: path,
+                path,
             })
         }
         result
@@ -284,7 +284,7 @@ impl Processor {
                     self_value: summary
                         .self_value
                         .as_ref()
-                        .map_or(0, |x| value_selector(&x, value_type)),
+                        .map_or(0, |x| value_selector(x, value_type)),
                     total_value: value_selector(&summary.total_value, value_type),
                 })
             }

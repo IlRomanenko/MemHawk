@@ -206,7 +206,7 @@ impl Graph {
         self.edges.insert(edge, child_id);
         self.nodes.push(GraphNode {
             key: edge.by,
-            parent: parent,
+            parent,
             level: self.nodes[parent].level + 1,
             is_leaf: false,
             first_on_path: is_first_on_path,

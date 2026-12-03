@@ -30,7 +30,7 @@ pub struct VecRange {
 }
 
 impl VecRange {
-    pub fn new(origin: &Vec<LocalizedFrameId>, size: usize) -> Self {
+    pub fn new(origin: &[LocalizedFrameId], size: usize) -> Self {
         VecRange {
             start: origin.len() as u32,
             end: (origin.len() + size) as u32,

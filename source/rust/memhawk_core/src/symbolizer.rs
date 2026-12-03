@@ -103,7 +103,7 @@ impl Symbolizer {
 
         let symbol_map = match &binary.symbol_map {
             Some(symbol_map) => symbol_map,
-            None => anyhow::bail!("No symbol map for file: {}", &binary.filename),
+            None => anyhow::bail!("No symbol map for file: {}", binary.filename),
         };
 
         let lookup_result = match symbol_map.lookup_sync(wholesym::LookupAddress::Relative(offset))
@@ -112,7 +112,7 @@ impl Symbolizer {
             None => anyhow::bail!(
                 "No segments containing vaddr: 0x{:x}, lib: {}, offset: 0x{:x}",
                 addr,
-                &binary.filename,
+                binary.filename,
                 offset
             ),
         };
@@ -140,7 +140,7 @@ impl Symbolizer {
                         }
                         inlined.push(InlinedFrame {
                             name: function_name,
-                            location: location,
+                            location,
                         })
                     }
                 }
@@ -148,7 +148,7 @@ impl Symbolizer {
                     log::warn!(
                         "Can't work with external frames, skipping vaddr: 0x{:x}, lib: {}, offset: 0x{:x}",
                         addr,
-                        &binary.filename,
+                        binary.filename,
                         offset
                     )
                 }
@@ -186,7 +186,7 @@ impl Symbolizer {
                         start: binary_addr,
                         size: 0,
                     },
-                    first_segment_offset: first_segment_offset,
+                    first_segment_offset,
                     symbol_map: Some(symbol_map),
                 });
             }
@@ -208,7 +208,7 @@ impl Symbolizer {
                         start: binary_addr,
                         size: 0,
                     },
-                    first_segment_offset: first_segment_offset,
+                    first_segment_offset,
                     symbol_map: None,
                 })
             }
@@ -239,7 +239,7 @@ impl Symbolizer {
                 None => {
                     log::error!(
                         "Failed to find first segment for {}, continue",
-                        &file.filename
+                        file.filename
                     );
                     continue;
                 }
@@ -248,7 +248,7 @@ impl Symbolizer {
                 .await;
         }
         self.symbol_maps
-            .sort_by(|lhs, rhs| lhs.interval.cmp(&rhs.interval));
+            .sort_by_key(|lhs| lhs.interval);
     }
 }
 

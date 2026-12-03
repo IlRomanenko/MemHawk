@@ -30,6 +30,6 @@ impl SavedState {
 
     pub fn is_valid(&self) -> bool {
         let checksum = sha2::Sha256::digest(&self.state);
-        return checksum.to_vec().eq(&self.checksum);
+        checksum.to_vec().eq(&self.checksum)
     }
 }
