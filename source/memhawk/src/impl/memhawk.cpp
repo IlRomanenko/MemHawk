@@ -148,6 +148,7 @@ void MemHawk::SetUpThreadTracker(ThreadTracker* tracker, std::unique_ptr<OwnedGu
 
 void MemHawk::ReclaimTracker(ThreadTracker* tracker)
 {
+    const RecursionGuard<AllocTag> guard;
     // set special tracker (that will not be deallocated) for exiting thread
     gtl_tracker = m_exitingThreadsTracker.get();
 
