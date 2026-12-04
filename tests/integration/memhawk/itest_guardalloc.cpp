@@ -566,9 +566,9 @@ GUARD_EXPORT void* malloc(size_t size)
     return Allocate(size, kMinAlignment);
 }
 
-GUARD_EXPORT void* calloc(size_t count, size_t elementSize)
+GUARD_EXPORT void* calloc(size_t nmemb, size_t size)
 {
-    return Callocate(count, elementSize);
+    return Callocate(nmemb, size);
 }
 
 GUARD_EXPORT void* realloc(void* ptr, size_t size)

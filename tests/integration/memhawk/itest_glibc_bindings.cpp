@@ -98,9 +98,10 @@ void CheckMixedAllocation(const Dl_info& provider)
     itest::Blocks().TrackZeroed(block, initialSize);
     itest::Blocks().Check(block);
 
+    const auto old = itest::Blocks().PrepareReallocation(block);
     void* grown = reallocFn(block, grownSize);
     ICHECK(grown != nullptr, "realloc of a __libc_calloc block failed");
-    itest::Blocks().Reallocated(block, grown, grownSize);
+    itest::Blocks().Reallocated(old, grown, grownSize);
     itest::Blocks().Forget(grown);
     freeAlias(grown);
 }

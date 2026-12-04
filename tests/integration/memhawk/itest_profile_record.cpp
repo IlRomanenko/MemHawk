@@ -35,9 +35,10 @@ int main()
     });
     consumer.join();
 
+    const auto old = itest::Blocks().PrepareReallocation(original);
     void* grown = reallocFn(original, 4 * miB);
     ICHECK(grown != nullptr, "cannot grow the profile block");
-    itest::Blocks().Reallocated(original, grown, 4 * miB);
+    itest::Blocks().Reallocated(old, grown, 4 * miB);
     itest::Blocks().CheckAll();
     const auto grownId = itest::HeaderOf(grown).traceId;
 

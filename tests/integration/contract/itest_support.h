@@ -455,39 +455,47 @@ public:
         m_count--;
     }
 
-    // Call after realloc(oldPtr, newSize) returned newPtr. The bytes up to
-    // min(old, new) must still hold the old pattern; the new registration
-    // keeps the old seed, with the allocator's own alignment and a fresh
-    // pattern: an ordinary realloc does not keep an extended alignment (glibc
-    // loses it when it moves the block). The note carries over, unless the old
-    // block was preserved: a preserved block comes back as a fresh ordinary
-    // one. The per-block hook then checks the new block; the old block cannot
-    // have it: it is gone once realloc has returned.
-    void Reallocated(void* oldPtr, void* newPtr, size_t newSize)
+    struct Reallocation
+    {
+        uint64_t seed;
+        size_t size;
+        size_t note;
+    };
+
+    // Call before a realloc that must succeed. Save the metadata and remove
+    // the old registration while the pointer is still valid. Finish with
+    // Reallocated on success or terminate the test on failure.
+    [[nodiscard]] Reallocation PrepareReallocation(void* oldPtr)
     {
         ICHECK(oldPtr != nullptr, "cannot reallocate a null old block");
-        ICHECK(newPtr != nullptr, "cannot reallocate a null new block");
         const detail::LockGuard lock(m_lock);
         Entry* entry = Find(oldPtr);
         if (entry == nullptr)
         {
-            FailFormatted(__FILE__, __LINE__, "the reallocated block %p was not tracked (new block %p)", oldPtr,
-                          newPtr);
+            FailFormatted(__FILE__, __LINE__, "the block to reallocate at %p was not tracked", oldPtr);
         }
-        const uint64_t seed = entry->seed;
-        const size_t note = entry->preserved ? size_t{0} : entry->note;
-        const size_t kept = std::min(entry->size, newSize);
+        const Reallocation old{entry->seed, entry->size, entry->preserved ? size_t{0} : entry->note};
+        *entry = Entry{};
+        m_count--;
+        return old;
+    }
+
+    // The resized block must retain the old pattern up to min(old, new).
+    // Register it with malloc alignment because realloc can lose extended alignment.
+    void Reallocated(const Reallocation& old, void* newPtr, size_t newSize)
+    {
+        ICHECK(newPtr != nullptr, "cannot reallocate a null new block");
+        const detail::LockGuard lock(m_lock);
+        const size_t kept = std::min(old.size, newSize);
         size_t mismatch = 0;
-        if (!detail::PatternMatches(static_cast<const uint8_t*>(newPtr), kept, seed, &mismatch))
+        if (!detail::PatternMatches(static_cast<const uint8_t*>(newPtr), kept, old.seed, &mismatch))
         {
             FailFormatted(__FILE__, __LINE__,
                           "realloc did not preserve the bytes up to min(old, new): byte %zu of %zu at %p", mismatch,
                           kept, newPtr);
         }
-        *entry = Entry{};
-        m_count--;
-        Register(newPtr, newSize, kMallocAlignment, seed, false, note);
-        ITEST_BLOCK_EXTRA_CHECK(newPtr, newSize, kMallocAlignment, note, false);
+        Register(newPtr, newSize, kMallocAlignment, old.seed, false, old.note);
+        ITEST_BLOCK_EXTRA_CHECK(newPtr, newSize, kMallocAlignment, old.note, false);
     }
 
     size_t Size(void* ptr)

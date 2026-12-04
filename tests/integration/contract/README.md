@@ -132,7 +132,7 @@ The ledger fills each block with a byte pattern derived from its address and re-
 - `Check`, `CheckAll` — re-read every live block against its pattern.
 - `Forget(ptr)` — checks, then unregisters: call right before `free`.
 - `Size`, `Count`, `Tracks` — the bookkeeping a workload needs to phrase its own assertions.
-- `Reallocated(oldPtr, newPtr, newSize)` — call after `realloc` returned: checks that the bytes up to the smaller of the old and the new size still hold the old pattern, then registers the new pointer with the allocator's own alignment and the old entry's note.
+- `PrepareReallocation(oldPtr)` removes the old entry and saves its metadata before a resize that must succeed. After `realloc` returns, `Reallocated(metadata, newPtr, newSize)` checks that the bytes up to the smaller of the two sizes still hold the old pattern, then registers the new pointer with malloc alignment and the saved note.
 
 Every entry also carries an opaque `size_t` note, asked from the note hook at registration and carried across `Reallocated` — unless the old block was preserved, in which case the new registration is a fresh tracked block.
 The neutral ledger never reads the note; the profiler layer does (see `memhawk/README.md`).

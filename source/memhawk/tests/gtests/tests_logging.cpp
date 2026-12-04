@@ -169,9 +169,9 @@ TEST(Logging, Timestamp_ExpectOk)
     logging::LogRecord record;
     const auto timestamp = logging::FormatUtcTimestamp(Now);
     ASSERT_TRUE(timestamp);
-    const auto timestampStr = std::string(timestamp->data());
+    const auto timestampStr = std::string(timestamp->data()); // NOLINT(bugprone-unchecked-optional-access)
     EXPECT_EQ("2026-11-24T17:26:55.123Z", timestampStr);
-    record.Append(*timestamp);
+    record.Append(*timestamp); // NOLINT(bugprone-unchecked-optional-access)
 
     EXPECT_EQ("2026-11-24T17:26:55.123Z\n", record.Data());
 }

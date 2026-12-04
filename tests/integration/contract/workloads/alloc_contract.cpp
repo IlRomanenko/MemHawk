@@ -138,19 +138,20 @@ void CheckCallocCase()
 
     PtrList<4> blocks;
     {
-        void* ptr = callocFn(0, 0);
+        // This contract deliberately exercises zero-sized allocations.
+        void* ptr = callocFn(0, 0); // NOLINT(clang-analyzer-optin.portability.UnixAPI)
         ICHECK(ptr != nullptr, "calloc(0, 0) returned nullptr");
         Blocks().TrackZeroed(ptr, 0);
         blocks.Push(ptr);
     }
     {
-        void* ptr = callocFn(0, 8);
+        void* ptr = callocFn(0, 8); // NOLINT(clang-analyzer-optin.portability.UnixAPI)
         ICHECK(ptr != nullptr, "calloc(0, 8) returned nullptr");
         Blocks().TrackZeroed(ptr, 0);
         blocks.Push(ptr);
     }
     {
-        void* ptr = callocFn(8, 0);
+        void* ptr = callocFn(8, 0); // NOLINT(clang-analyzer-optin.portability.UnixAPI)
         ICHECK(ptr != nullptr, "calloc(8, 0) returned nullptr");
         Blocks().TrackZeroed(ptr, 0);
         blocks.Push(ptr);
@@ -178,9 +179,10 @@ void CheckReallocCase()
     constexpr size_t chain[] = {50, 100, 5000, 70000, size_t{1} << 20, 300, size_t{1} << 16};
     for (const size_t n : chain)
     {
+        const auto old = Blocks().PrepareReallocation(ptr);
         void* moved = realloc(ptr, n); // NOLINT(cppcoreguidelines-no-malloc)
         ICHECK(moved != nullptr, "realloc along the chain failed");
-        Blocks().Reallocated(ptr, moved, n);
+        Blocks().Reallocated(old, moved, n);
         ptr = moved;
         Blocks().CheckAll();
     }
@@ -248,9 +250,10 @@ void CheckMiscCase()
     void* arrayPtr = malloc(element); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(arrayPtr != nullptr, "malloc for reallocarray returned nullptr");
     Blocks().Track(arrayPtr, element);
+    const auto old = Blocks().PrepareReallocation(arrayPtr);
     void* grown = reallocarray(arrayPtr, 4, element);
     ICHECK(grown != nullptr, "reallocarray(4, 40) returned nullptr");
-    Blocks().Reallocated(arrayPtr, grown, 4 * element);
+    Blocks().Reallocated(old, grown, 4 * element);
     Blocks().CheckAll();
     ForgetAndFree(grown);
 #endif
@@ -338,7 +341,8 @@ void CheckRejectionsCase()
     for (const size_t alignment : alignments)
     {
         errno = EDOM;
-        void* sentinel = static_cast<void*>(&sentinel);
+        int marker = 0;
+        void* const sentinel = &marker;
         void* out = sentinel;
         const int rc = posixMemalignFn(&out, alignment, 32);
         ICHECK(rc == EINVAL, "posix_memalign with an invalid alignment was not rejected with EINVAL");

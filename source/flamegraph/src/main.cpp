@@ -10,7 +10,7 @@
 #define CHECK(x)                                                                                                       \
     do                                                                                                                 \
     {                                                                                                                  \
-        if (!(x)) /* NOLINT(readability-simplify-boolean-expr) */                                                      \
+        if (!(x))                                                                                                      \
         {                                                                                                              \
             return false;                                                                                              \
         }                                                                                                              \

@@ -112,6 +112,7 @@ Checks: [
   '-readability-math-missing-parentheses',
   '-readability-convert-member-functions-to-static',
   '-readability-redundant-lambda-parameter-list',
+  '-readability-simplify-boolean-expr',
 
   '-portability-avoid-pragma-once',
   '-zircon-*'
@@ -125,5 +126,7 @@ ExtraArgs:
 # this error but it is better to pass the following flag to the compiler:
 - '-Wno-unknown-pragmas'
 - '-Wno-unused-command-line-argument' # similar issue
+# Clang 18 needs this to expose the sized delete overloads that Clang 19 enables by default.
+- '-fsized-deallocation'
 
 HeaderFilterRegex: '^.*/(source)/.*(?!.*\.pb\.)(h|hpp)$'

@@ -42,9 +42,10 @@ int RunReallocThreads()
                 turns[index].ready.acquire();
                 const size_t target = (index % 2 == 0 ? kLargeSize : kSmallSize) + index * kSizeStride;
                 Blocks().Check(block);
+                const auto old = Blocks().PrepareReallocation(block);
                 void* resized = resize(block, target);
                 ICHECK(resized != nullptr, "a thread's realloc failed");
-                Blocks().Reallocated(block, resized, target);
+                Blocks().Reallocated(old, resized, target);
                 block = resized;
                 turns[(index + 1) % kThreadCount].ready.release();
             }

@@ -183,13 +183,15 @@ int main()
     {
         PreInitBlock& block = g_blocks[i];
 
+        const auto original = itest::Blocks().PrepareReallocation(block.ptr);
         void* grown = ReallocFn(block.ptr, block.requested * 2);
         ICHECK(grown != nullptr, "realloc(grow) of a pre-init block returned nullptr");
-        itest::Blocks().Reallocated(block.ptr, grown, block.requested * 2); // content kept
+        itest::Blocks().Reallocated(original, grown, block.requested * 2);
 
+        const auto resized = itest::Blocks().PrepareReallocation(grown);
         void* shrunk = ReallocFn(grown, block.requested / 2);
         ICHECK(shrunk != nullptr, "realloc(shrink) of a handed-over block returned nullptr");
-        itest::Blocks().Reallocated(grown, shrunk, block.requested / 2);
+        itest::Blocks().Reallocated(resized, shrunk, block.requested / 2);
 
         ICHECK(itest::HeaderOf(shrunk).traceId != itest::kInvalidTraceId,
                "the block handed over by realloc still carries the invalid trace id");

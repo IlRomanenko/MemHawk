@@ -415,7 +415,8 @@ void CheckRegexScandirCase()
     {
         LibcFree(names[i]);
     }
-    LibcFree(static_cast<void*>(names));
+    // scandir allocates the pointer array itself, separately from its entries.
+    LibcFree(static_cast<void*>(names)); // NOLINT(bugprone-multi-level-implicit-pointer-conversion)
     itest::Blocks().CheckAll();
 }
 

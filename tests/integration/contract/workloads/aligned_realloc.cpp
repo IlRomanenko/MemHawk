@@ -24,10 +24,11 @@ int RunAlignedRealloc()
     // questions it.
     Blocks().Check(ptr); // pattern and the requested alignment, before the realloc
 
+    const auto old = Blocks().PrepareReallocation(ptr);
     void* nptr = realloc(ptr, NewSize); // NOLINT(cppcoreguidelines-no-malloc)
     ICHECK(nptr != nullptr, "realloc returned nullptr");
     // checks the first Size bytes against the pattern
-    Blocks().Reallocated(ptr, nptr, NewSize);
+    Blocks().Reallocated(old, nptr, NewSize);
     Blocks().Forget(nptr);
     free(nptr); // NOLINT(cppcoreguidelines-no-malloc)
 
