@@ -25,6 +25,7 @@
 #include <bit>
 #include <cerrno>
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -32,7 +33,9 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <limits>
+#include <new>
 #include <pthread.h>
+#include <type_traits>
 #include <unistd.h>
 
 namespace memhawk
@@ -756,6 +759,89 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE int hawk_dlclose(void* handle)
 
 } // namespace memhawk
 
+namespace oom
+{
+
+template <typename Tag, bool value>
+struct BooleanFlag : public std::bool_constant<value>
+{
+};
+
+template <typename T, template <bool> class Flag>
+concept TaggedBool = std::derived_from<T, Flag<true>> || std::derived_from<T, Flag<false>>;
+
+template <bool value>
+using NoExceptFlag = BooleanFlag<struct NoExceptTag, value>;
+using Nothrow = NoExceptFlag<true>;
+using Throwing = NoExceptFlag<false>;
+template <typename T>
+concept IsNoExcept = TaggedBool<T, NoExceptFlag>;
+
+template <bool value>
+using AlignedFlag = BooleanFlag<struct AlignmentTag, value>;
+using Aligned = AlignedFlag<true>;
+using NotAligned = AlignedFlag<false>;
+template <typename T>
+concept IsAligned = TaggedBool<T, AlignedFlag>;
+
+template <IsAligned HasAlignemnt>
+ABSL_ATTRIBUTE_ALWAYS_INLINE void* allocate(size_t size, size_t alignment)
+{
+    if constexpr (HasAlignemnt::value)
+    {
+        return memhawk::hawk_aligned_alloc(alignment, size);
+    }
+    return memhawk::hawk_malloc(size);
+}
+
+template <IsNoExcept NoExceptFlag, IsAligned HasAlignemnt>
+ABSL_ATTRIBUTE_ALWAYS_INLINE void* handleOOMImpl(size_t size, size_t alignment) noexcept(NoExceptFlag::value)
+{
+    do
+    {
+        const auto handler = std::get_new_handler();
+        if (!handler)
+        {
+            break;
+        }
+        try
+        {
+            handler();
+        }
+        catch (const std::bad_alloc&)
+        {
+            break;
+        }
+        void* ptr = allocate<HasAlignemnt>(size, alignment);
+        if (likely(ptr))
+        {
+            return ptr;
+        }
+    } while (true);
+
+    // failed to allocate memory
+    if constexpr (!NoExceptFlag::value)
+    {
+        throw std::bad_alloc{};
+    }
+    return nullptr;
+}
+
+template <IsNoExcept NoExceptFlag>
+ABSL_ATTRIBUTE_COLD void* handleOOM(size_t size) noexcept(NoExceptFlag::value)
+{
+    return handleOOMImpl<NoExceptFlag, NotAligned>(size, 0);
+}
+
+template <IsNoExcept NoExceptFlag>
+ABSL_ATTRIBUTE_COLD void* handleOOMAligned(size_t size, size_t alignment) noexcept(NoExceptFlag::value)
+{
+    return handleOOMImpl<NoExceptFlag, Aligned>(size, alignment);
+}
+
+
+} // namespace oom
+
 // overrides section
 extern "C" {
 
@@ -830,11 +916,11 @@ int hawk_dlclose(void* handle)
 void* HawkInternalNew(size_t size) noexcept(false)
 {
     auto ptr = memhawk::hawk_malloc(size);
-    if (unlikely(!ptr))
+    if (likely(ptr))
     {
-        throw std::bad_alloc{};
+        return ptr;
     }
-    return ptr;
+    return oom::handleOOM<oom::Throwing>(size);
 }
 
 void HawkInternalDelete(void* p) noexcept
@@ -850,11 +936,11 @@ void HawkInternalDeleteSized(void* p, size_t /*size*/) noexcept
 void* HawkInternalNewArray(size_t size) noexcept(false)
 {
     auto ptr = memhawk::hawk_malloc(size);
-    if (unlikely(!ptr))
+    if (likely(ptr))
     {
-        throw std::bad_alloc{};
+        return ptr;
     }
-    return ptr;
+    return oom::handleOOM<oom::Throwing>(size);
 }
 
 void HawkInternalDeleteArray(void* p) noexcept
@@ -869,12 +955,22 @@ void HawkInternalDeleteArraySized(void* p, size_t /*size*/) noexcept
 
 void* HawkInternalNewNothrow(size_t size, const std::nothrow_t& /*nt*/) noexcept
 {
-    return memhawk::hawk_malloc(size);
+    auto ptr = memhawk::hawk_malloc(size);
+    if (likely(ptr))
+    {
+        return ptr;
+    }
+    return oom::handleOOM<oom::Nothrow>(size);
 }
 
 void* HawkInternalNewArrayNothrow(size_t size, const std::nothrow_t& /*nt*/) noexcept
 {
-    return memhawk::hawk_malloc(size);
+    auto ptr = memhawk::hawk_malloc(size);
+    if (likely(ptr))
+    {
+        return ptr;
+    }
+    return oom::handleOOM<oom::Nothrow>(size);
 }
 
 void HawkInternalDeleteNothrow(void* p, const std::nothrow_t& /*nt*/) noexcept
@@ -890,16 +986,21 @@ void HawkInternalDeleteArrayNothrow(void* p, const std::nothrow_t& /*nt*/) noexc
 void* HawkInternalNewAligned(size_t size, std::align_val_t alignment) noexcept(false)
 {
     auto ptr = memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
-    if (unlikely(!ptr))
+    if (likely(ptr))
     {
-        throw std::bad_alloc{};
+        return ptr;
     }
-    return ptr;
+    return oom::handleOOMAligned<oom::Throwing>(size, static_cast<size_t>(alignment));
 }
 
 void* HawkInternalNewAlignedNothrow(size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-    return memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
+    auto ptr = memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
+    if (likely(ptr))
+    {
+        return ptr;
+    }
+    return oom::handleOOMAligned<oom::Nothrow>(size, static_cast<size_t>(alignment));
 }
 
 void HawkInternalDeleteAligned(void* p, std::align_val_t /*alignment*/) noexcept
@@ -920,16 +1021,21 @@ void HawkInternalDeleteSizedAligned(void* p, size_t /*size*/, std::align_val_t /
 void* HawkInternalNewArrayAligned(size_t size, std::align_val_t alignment) noexcept(false)
 {
     auto ptr = memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
-    if (unlikely(!ptr))
+    if (likely(ptr))
     {
-        throw std::bad_alloc{};
+        return ptr;
     }
-    return ptr;
+    return oom::handleOOMAligned<oom::Throwing>(size, static_cast<size_t>(alignment));
 }
 
 void* HawkInternalNewArrayAlignedNothrow(size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept
 {
-    return memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
+    auto ptr = memhawk::hawk_aligned_alloc(static_cast<size_t>(alignment), size);
+    if (likely(ptr))
+    {
+        return ptr;
+    }
+    return oom::handleOOMAligned<oom::Nothrow>(size, static_cast<size_t>(alignment));
 }
 
 void HawkInternalDeleteArrayAligned(void* p, std::align_val_t /*alignment*/) noexcept

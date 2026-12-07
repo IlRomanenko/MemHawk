@@ -47,8 +47,9 @@ register_itest(itest_alloc_sizes itest_alloc_sizes)
 # library's own allocations on top of them.
 add_itest_binary(itest_cpp_new_delete ../contract/workloads/cpp_new_delete.cpp)
 add_itest_matrix(itest_cpp_new_delete itest_cpp_new_delete EXCLUDE baseline excluded tcache0)
+# The failure path of the eight operator new forms: with a handler installed, every form must
+# call it once before it throws or returns null.
 register_variant(itest_cpp_new_handler itest_cpp_new_delete MODE preload ARG --new-handler)
-mark_known_defect(itest_cpp_new_handler)
 
 # libc functions that allocate internally (strdup, getline, glob, realpath,
 # ...): ten tracked neighbour blocks are live for the whole run and are

@@ -129,7 +129,7 @@ cmake --build out/build/ReleaseWithTests
 ctest --test-dir out/build/ReleaseWithTests -L '^(contract|itest)$' --output-on-failure
 ```
 
-The profiler test README records the results and which cases carry the `known-defect` label. [Known defects and verification](tests/integration/memhawk/README.md#known-defects-and-verification) · [Integration test guide](tests/integration/README.md)
+The profiler test README records the results and which cases carry the `known-defect` label. [Known defects](tests/integration/memhawk/README.md#known-defects) · [Integration test guide](tests/integration/README.md)
 
 ## Integration
 

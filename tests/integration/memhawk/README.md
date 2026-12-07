@@ -146,7 +146,7 @@ The table below lists both kinds; `contract/README.md` describes what the shared
 | `alloc_contract`, profiler linked in | `itest_linked_binary.cpp` | `linked` |
 | `alloc_sizes` | `itest_alloc_sizes.cpp` (+ `itest_alloc_sizes_profiler.cpp`) | `preload` |
 | `aligned_realloc` | `itest_aligned_realloc.cpp` | `preload` |
-| `cpp_new_delete` | `itest_cpp_new_delete.cpp` | `preload`, `mmap`, `guard` |
+| `cpp_new_delete` | `itest_cpp_new_delete.cpp` | `preload`, `mmap`, `guard`; its new-handler case: `itest_cpp_new_handler` (`preload`) |
 | `libc_allocators` | `itest_libc_allocators.cpp` | `preload`, `tcache0`, `guard` |
 | `glibc_bindings` | `itest_glibc_bindings.cpp` | `preload`, `excluded`, `guard`, wrong-provider control |
 | `preinit_alloc` | `itest_preinit_alloc.cpp` | `preload`, `tcache0`, `guard` |
@@ -180,6 +180,11 @@ These shared workloads take profiler-specific input or have additional profiler 
 - **`fork_handlers_early`** — registers the workload from the executable's preinit array. The earlier registration makes its prepare allocation run while MemHawk holds its fork locks on the affected builds. The child checks inherited data and uses `_exit()`. The glibc and jemalloc runs use the same workload through the contract suite.
 - **`fork_busy`** — uses the same script and requires one `memhawk_exe_<pid>_protobuf.binpb` with a post-startup snapshot per exec'd child. Children that call `exit()` without exec exercise profiler shutdown after fork with no tracking worker.
 - **`pvalloc_zero`** — the same body as the contract suite's, registered here under `preload` and `guard`: the profiler must page-align `pvalloc(0)` too, with the same 64 small blocks live that make jemalloc fail the case.
+- **`itest_cpp_new_handler`** — the new-handler case of the `cpp_new_delete` workload (`--new-handler`): an impossible request through each of the eight `operator new` forms with a handler installed that counts its calls and throws `std::bad_alloc`.
+  Every form must call the handler exactly once; the four throwing forms must throw `std::bad_alloc` and the four nothrow forms must return null.
+  The case does not cover a handler that returns so that the retry can succeed, or one that throws another exception type.
+  `contract_cpp_new_handler` runs the same case in the contract suite, without the profiler.
+  Registered in `preload` only.
 
 Profiler-specific workloads also cover initialization, symbol bindings and recorded profiles.
 
@@ -287,6 +292,8 @@ All in the `cpp_new_delete` workload.
 | `operator delete[](void*, align_val_t, nothrow)` | `CheckDirectFormsCase` (direct) |
 | `operator delete[](void*, size_t, align_val_t)` | `CheckDirectFormsCase` (direct) |
 
+`itest_cpp_new_handler` reaches the failure path of the eight `operator new` forms of this table: with a handler installed, each form must call it once before it throws `std::bad_alloc` or returns null. The cases in the table run with no handler installed.
+
 The nine direct forms are the nine that no `new`-expression reaches at this project's `-O3 -flto`.
 The undefined symbols of the built `itest_cpp_new_delete` are exactly these twenty, which is the proof that the binary references every form:
 
@@ -336,7 +343,6 @@ No workload calls them by that name: `itest_glibc_bindings` looks them up by nam
 
 | Registration | Result |
 | --- | --- |
-| `itest_cpp_new_handler` | Failed because MemHawk's throwing `operator new` did not invoke the installed `new_handler`. The glibc contract control passed. |
 | `itest_profile_plugin_trace_unloaded` | Failed because the emitted trace lost the plugin frame after unload. `itest_profile_plugin_trace_loaded` passed. |
 | `itest_selfcheck_double_free` | Can report `SIGSEGV` where the plain glibc control reports `SIGABRT`. |
 
