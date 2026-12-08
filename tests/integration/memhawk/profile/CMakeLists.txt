@@ -1,8 +1,11 @@
 add_itest_binary(itest_profile_batch)
-add_itest_binary(itest_profile_proto_check)
-target_link_libraries(itest_profile_proto_check PRIVATE proto_files libzstd_static)
+add_executable(itest_profile_proto_check itest_profile_proto_check.cpp)
+target_compile_definitions(itest_profile_proto_check PRIVATE _GNU_SOURCE)
+target_link_libraries(itest_profile_proto_check PRIVATE dl absl::core_headers proto_files libzstd_static)
+memhawk_build(itest_profile_proto_check)
 
 function(add_profile_proto_test scenario workload)
+    add_dependencies(${workload} itest_profile_proto_check)
     add_test(NAME itest_profile_proto_${scenario}
         COMMAND "${CMAKE_COMMAND}"
             "-Dscenario=${scenario}"

@@ -89,13 +89,13 @@ function(register_itest name target)
     set_tests_properties(${name} PROPERTIES TIMEOUT ${ITEST_TIMEOUT} LABELS itest)
 endfunction()
 
-# Build <name>.cpp (plus any extra sources in ARGN, e.g. a shared workload)
-# as a standalone itest binary. GNU extensions are required for
-# dlvsym/dl_iterate_phdr; dl is separate from libc before glibc 2.34.
+# Build a MemHawk workload with the profiler available at runtime.
+# GNU extensions provide dlvsym and dl_iterate_phdr. libdl is separate before glibc 2.34.
 function(add_itest_binary name)
     add_executable(${name} ${name}.cpp ${ARGN})
     target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
     target_link_libraries(${name} PRIVATE dl absl::core_headers)
+    add_dependencies(${name} memhawk)
     memhawk_build(${name})
 endfunction()
 
