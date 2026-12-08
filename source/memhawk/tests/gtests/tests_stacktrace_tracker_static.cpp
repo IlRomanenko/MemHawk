@@ -28,7 +28,6 @@ public:
     static absl::Span<const uint64_t> ConvertStacktrace(const Stacktrace& stacktrace)
     {
         const auto trace = stacktrace.GetTrace();
-        ;
         return absl::MakeConstSpan(reinterpret_cast<const uint64_t*>(trace.data()), trace.size());
     }
 

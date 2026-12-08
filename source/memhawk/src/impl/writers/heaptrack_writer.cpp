@@ -2,7 +2,6 @@
 #include "heaptrack_writer.h"
 
 #include "logging.h"
-#include "stacktrace_tree.h"
 
 #include <sys/resource.h>
 
@@ -233,8 +232,9 @@ void HeaptrackWriter::FlushData()
             {
                 continue;
             }
-            const auto index = m_tree.index(
-                *stacktrace, [this](uintptr_t ip, StacktraceTree::PtrId /*ptrId*/, StacktraceTree::NodeId index) {
+            const auto index =
+                m_tree.index(*stacktrace, [this](uintptr_t ip, trees::BtreeStacktraceTree::PtrId /*ptrId*/,
+                                                 trees::BtreeStacktraceTree::NodeId index) {
                     --ip;
                     WriteHexLine(*m_ofstream, "t", ip, index.value()) << "\n";
                 });

@@ -43,52 +43,57 @@ protected:
 
 TEST_F(StacktraceTrackerFixture, AddTrace_ExpectFound)
 {
-    const std::vector<uint64_t> testData = {
+    const std::vector<uint64_t> TestData = {
         0x7514af7f7063, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
     };
-    auto trace = SetUpStacktrace(testData);
+    auto trace = SetUpStacktrace(TestData);
     const auto traceId = m_tracker->InsertStacktrace(trace);
     EXPECT_NE(traceId, TraceId{0});
     const auto foundTrace = m_tracker->GetStacktraceFromId(traceId);
     ASSERT_TRUE(foundTrace);
-    EXPECT_EQ(ConvertStacktrace(foundTrace.value()), testData); // NOLINT(bugprone-unchecked-optional-access)
+    EXPECT_EQ(ConvertStacktrace(foundTrace.value()), TestData); // NOLINT(bugprone-unchecked-optional-access)
 }
 
 TEST_F(StacktraceTrackerFixture, AddTraceTwice_ExpectOneCopy)
 {
-    const std::vector<uint64_t> testData = {
+    const std::vector<uint64_t> TestData = {
         0x7514af7f7063, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
     };
-    auto trace = SetUpStacktrace(testData);
+    auto trace = SetUpStacktrace(TestData);
     const auto traceId = m_tracker->InsertStacktrace(trace);
-    trace = SetUpStacktrace(testData);
+    trace = SetUpStacktrace(TestData);
     const auto nextTraceId = m_tracker->InsertStacktrace(trace);
 
     EXPECT_NE(traceId, TraceId{0});
     EXPECT_EQ(traceId, nextTraceId);
     const auto foundTrace = m_tracker->GetStacktraceFromId(traceId);
     ASSERT_TRUE(foundTrace);
-    EXPECT_EQ(ConvertStacktrace(foundTrace.value()), testData); // NOLINT(bugprone-unchecked-optional-access)
+    EXPECT_EQ(ConvertStacktrace(foundTrace.value()), TestData); // NOLINT(bugprone-unchecked-optional-access)
 }
 
 TEST_F(StacktraceTrackerFixture, AddSimilarTraces_ExpectAllFound)
 {
     constexpr size_t Count = 3;
-    const std::vector<uint64_t> testData = {
+    const std::vector<uint64_t> TestData = {
         0xdeadbeef0000, 0x7514af839744, 0x7514af8049eb, 0x7514af80d866, 0x7514af80b092, 0x7514af80b5b4,
+    };
+    const std::vector<TraceId> ExpectedTraceId = {
+        TraceId{1},
+        TraceId{3},
+        TraceId{4},
     };
     for (size_t i = 0; i < Count; i++)
     {
-        auto trace = testData;
+        auto trace = TestData;
         trace[0] += i;
         auto stacktrace = SetUpStacktrace(trace);
         const auto traceId = m_tracker->InsertStacktrace(stacktrace);
-        EXPECT_EQ(traceId, TraceId{static_cast<uint32_t>(6 + i)});
+        EXPECT_EQ(traceId, ExpectedTraceId[i]);
     }
     // insert original trace one more time
-    auto testDataStacktrace = SetUpStacktrace(testData);
+    auto testDataStacktrace = SetUpStacktrace(TestData);
     const auto traceId = m_tracker->InsertStacktrace(testDataStacktrace);
-    EXPECT_EQ(traceId, TraceId{6});
+    EXPECT_EQ(traceId, TraceId{1});
 }
 
 TEST_F(StacktraceTrackerFixture, AddRandomTracesWithSimilarSuffix_ExpectAllFound)

@@ -2,9 +2,9 @@
 
 #include "config.h"
 #include "i_stacktrace_tracker.h"
-#include "stacktrace_tree.h"
 #include "thread_tracker.h"
 #include "trace_id.h"
+#include "trees/stacktrace_tree_btree.h"
 #include "writers/i_writer.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -57,11 +57,11 @@ private:
     absl::flat_hash_map<TraceId, TraceSummary> m_summaries;
     absl::flat_hash_set<TraceId> m_changedSummaries;
     // traceId -> TraceTree index
-    absl::flat_hash_map<TraceId, StacktraceTree::NodeId> m_writtenTraces;
+    absl::flat_hash_map<TraceId, trees::BtreeStacktraceTree::NodeId> m_writtenTraces;
 
     bool m_updateModules{true};
 
-    StacktraceTree m_tree;
+    trees::BtreeStacktraceTree m_tree;
 };
 
 } // namespace writers

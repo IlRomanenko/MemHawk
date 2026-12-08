@@ -10,10 +10,10 @@
 
 #include <cstdint>
 
-namespace memhawk
+namespace memhawk::trees
 {
 
-class StacktraceTree
+class BtreeStacktraceTree
 {
 public:
     using NodeId = IdTagType<struct NodeIdTag, uint32_t>;
@@ -86,4 +86,4 @@ private:
     absl::flat_hash_map<PtrId, uintptr_t> m_revPtrMap;
 };
 
-} // namespace memhawk
+} // namespace memhawk::trees

@@ -271,7 +271,7 @@ void MemHawk::PreFork()
     m_mt.lock();
     m_thTrackersMt.Lock();
     m_trackerGuards.UnsafeLock();
-    for (auto& tracker: m_thTrackers)
+    for (auto& tracker : m_thTrackers)
     {
         tracker->LockUnsafe();
     }
@@ -289,7 +289,7 @@ void MemHawk::ParentPostFork()
     m_innerTracker->UnlockUnsafe();
     m_btTracker.UnlockUnsafe();
     m_exitingThreadsTracker->UnlockUnsafe();
-    for (auto& tracker: m_thTrackers)
+    for (auto& tracker : m_thTrackers)
     {
         tracker->UnlockUnsafe();
     }

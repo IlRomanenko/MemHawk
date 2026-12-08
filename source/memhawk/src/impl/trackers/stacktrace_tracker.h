@@ -3,15 +3,12 @@
 #include "config.h"
 #include "i_stacktrace_tracker.h"
 #include "stacktrace.h"
-#include "stacktrace_tree.h"
+#include "trees/stacktrace_tree_trie.h"
 
 #include <absl/base/internal/spinlock.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
 
-#include <cstdint>
-#include <deque>
-#include <limits>
 #include <memory>
 #include <optional>
 
@@ -37,23 +34,14 @@ public:
     void UnlockUnsafe();
 
 private:
-    static constexpr uint64_t InvalidEdgeId = std::numeric_limits<uint32_t>::max();
-
-    struct TraceNode
-    {
-        StacktraceTree::PtrId id;
-        uint32_t parent{};
-    };
-
     struct Storage
     {
-        std::deque<TraceNode> nodes;
-        StacktraceTree tree;
-
-        absl::flat_hash_set<uint32_t> leafsId;
+        trees::TrieStacktraceTree tree;
+        absl::flat_hash_set<trees::TrieStacktraceTree::NodeId> leafsId;
+        std::vector<trees::PathKey> pathBuffer;
     };
 
-    Stacktrace GetStacktrace(uint32_t traceId);
+    Stacktrace GetStacktrace(trees::TrieStacktraceTree::NodeId nodeId);
 
 private:
     StacktraceTrackerConfig m_cfg;
