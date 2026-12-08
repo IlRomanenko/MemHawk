@@ -80,6 +80,7 @@ register_variant(itest_glibc_bindings_wrong_provider itest_glibc_bindings MODE p
 # allocated. Every registration passes both plugin paths. The guard variant
 # also checks the loader's allocations while opening and closing libraries.
 add_itest_binary(itest_dlopen ../contract/workloads/dlopen.cpp)
+add_dependencies(itest_dlopen itest_plugin itest_plugin_bad)
 add_itest_matrix(itest_dlopen itest_dlopen EXCLUDE baseline excluded mmap
     ENV ITEST_PLUGIN=$<TARGET_FILE:itest_plugin> ITEST_PLUGIN_BAD=$<TARGET_FILE:itest_plugin_bad>)
 

@@ -46,6 +46,7 @@ add_library(itest_plugin_bad MODULE workloads/plugin_bad.cpp)
 target_compile_definitions(itest_plugin_bad PRIVATE _GNU_SOURCE)
 
 add_contract_binary(contract_dlopen workloads/dlopen.cpp)
+add_dependencies(contract_dlopen itest_plugin itest_plugin_bad)
 add_contract_matrix(dlopen ENV ITEST_PLUGIN=$<TARGET_FILE:itest_plugin> ITEST_PLUGIN_BAD=$<TARGET_FILE:itest_plugin_bad>)
 
 add_contract_binary(contract_threads_handoff workloads/threads_handoff.cpp)

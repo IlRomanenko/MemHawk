@@ -11,6 +11,7 @@ function(register_exit_order_case name target mode)
     else()
         set(preload "$<TARGET_FILE:memhawk>")
         if(mode STREQUAL "guard")
+            add_dependencies(${target} itest_guardalloc)
             string(APPEND preload ":$<TARGET_FILE:itest_guardalloc>")
         endif()
         list(APPEND command "LD_PRELOAD=${preload}" "ITEST_MODE=${mode}"
