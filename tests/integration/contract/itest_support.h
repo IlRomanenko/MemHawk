@@ -133,6 +133,7 @@ inline bool InExecutable(const Dl_info& info)
         uintptr_t pageMask = 0;
         uintptr_t start = ~uintptr_t{0};
     };
+
     MapStart map{};
     map.reported = reinterpret_cast<uintptr_t>(info.dli_fbase);
     const int64_t pageSize = sysconf(_SC_PAGESIZE);
@@ -147,7 +148,7 @@ inline bool InExecutable(const Dl_info& info)
             const uintptr_t base = static_cast<uintptr_t>(object->dlpi_addr);
             for (unsigned i = 0; i < object->dlpi_phnum; ++i)
             {
-                const ElfW(Phdr)& segment = object->dlpi_phdr[i];
+                const ElfW(Phdr) & segment = object->dlpi_phdr[i];
                 if (segment.p_type == PT_LOAD)
                 {
                     state->start = std::min(state->start, base + (segment.p_vaddr & ~state->pageMask));
@@ -226,8 +227,8 @@ inline void Init(const char* testName)
 inline void RestoreAllocatorForExec()
 {
     const char* expected = std::getenv("ITEST_EXPECT_ALLOCATOR");
-    const bool isFile = expected != nullptr && std::strcmp(expected, "libc") != 0 &&
-                        std::strcmp(expected, "sanitizer") != 0;
+    const bool isFile =
+        expected != nullptr && std::strcmp(expected, "libc") != 0 && std::strcmp(expected, "sanitizer") != 0;
     if (isFile && setenv("LD_PRELOAD", expected, 1) != 0)
     {
         Fail("could not set LD_PRELOAD for the exec child", __FILE__, __LINE__);
