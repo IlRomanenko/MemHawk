@@ -1,0 +1,34 @@
+name: Rust checks
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:  # Allow manual triggering
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+
+    name: Format, lint and test -- Rust crates
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Rust and rustup are on the image; the components are added in case the image lacks one
+      - name: Install dependencies
+        run: |
+          sudo apt update -y
+          sudo apt install -y build-essential protobuf-compiler
+          rustup component add rustfmt clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
