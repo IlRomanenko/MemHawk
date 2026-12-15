@@ -2,7 +2,7 @@
 
 use profiling;
 
-CREATE OR REPLACE FUNCTION UserUniqueConcat AS (grid, grid_2) -> 
+CREATE OR REPLACE FUNCTION UserUniqueConcat AS (grid, grid_2) ->
 arraySort(
     arrayReduce(
         'groupUniqArray',

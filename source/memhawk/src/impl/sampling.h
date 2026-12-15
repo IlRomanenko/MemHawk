@@ -21,6 +21,7 @@ void Configure(const SamplingConfig& cfg);
 double Weight(uint64_t size);
 
 bool IsEnabled();
+uint32_t GetEffectiveSamplingInterval();
 
 // Configure should be called before creating Sampler
 class GeometricDistributionSampler

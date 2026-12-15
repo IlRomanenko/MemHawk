@@ -124,6 +124,13 @@ pub struct Graph {
     new_leaf_nodes: FxHashSet<NodeId>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct GraphStats {
+    nodes: usize,
+    edges: usize,
+    localized_frames: usize,
+}
+
 impl Graph {
     pub fn new() -> Self {
         let mut graph = Graph {
@@ -172,22 +179,24 @@ impl Graph {
         }
     }
 
-    pub fn stats(&self) {
-        log::info!("Graph::nodes.len(): {}", self.nodes.len());
-        log::info!("Graph::edges.len(): {}", self.edges.len());
+    pub fn stats(&self) -> GraphStats {
+        GraphStats {
+            nodes: self.nodes.len(),
+            edges: self.edges.len(),
+            localized_frames: self.localized_frame_agg.len(),
+        }
     }
 
     pub fn construct_path(&mut self, trace: &[LocalizedFrameId]) -> NodeId {
-        let mut frames_set = FxHashSet::default();
+        let mut seen_frames = FxHashSet::default();
 
         let mut node_id = NodeId(0);
-        for trace_id in trace {
-            let is_first_on_path = !frames_set.contains(trace_id);
-            frames_set.insert(*trace_id);
+        for &frame_id in trace {
+            let is_first_on_path = seen_frames.insert(frame_id);
 
             let edge = GraphEdge {
                 from: node_id,
-                by: *trace_id,
+                by: frame_id,
             };
             node_id = match self.edges.get(&edge) {
                 Some(value) => *value,
@@ -215,7 +224,7 @@ impl Graph {
         child_id
     }
 
-    fn get_next_node_id(&mut self) -> NodeId {
+    fn get_next_node_id(&self) -> NodeId {
         (self.nodes.len() as u32).into()
     }
 
@@ -248,17 +257,16 @@ impl Graph {
     }
 
     pub fn process_postponed_updates(&mut self) {
-        let max_level = match self.postponed_updates.keys().max() {
-            Some(level) => *level,
-            None => return,
+        let Some(&max_level) = self.postponed_updates.keys().max() else {
+            return;
         };
 
         let mut cur_accumulated_diff = FxHashMap::default();
         let mut next_accumulated_diff = FxHashMap::default();
 
-        for level in (0..max_level + 1).rev() {
+        for level in (0..=max_level).rev() {
             // process node self value update
-            if let Some((_, level_map)) = self.postponed_updates.remove_entry(&level) {
+            if let Some(level_map) = self.postponed_updates.remove(&level) {
                 for (node_id, diff) in level_map {
                     let node = self.inspect_mut(node_id);
 
@@ -299,16 +307,17 @@ impl Graph {
 
     pub fn consume_modifications(&mut self) -> AggregatedModifications {
         let mut result = AggregatedModifications {
-            new_leaf_nodes: FxHashSet::default(),
+            new_leaf_nodes: std::mem::take(&mut self.new_leaf_nodes),
             frames: FxHashMap::default(),
             modified_self_nodes: FxHashMap::default(),
         };
-        std::mem::swap(&mut result.new_leaf_nodes, &mut self.new_leaf_nodes);
         for node_id in self.modified_self_nodes.drain() {
-            result.modified_self_nodes.insert(
-                node_id,
-                *(self.nodes[node_id].aggregated.self_value.clone().unwrap()),
-            );
+            let summary = self.nodes[node_id]
+                .aggregated
+                .self_value
+                .as_deref()
+                .expect("a modified node has a self allocation summary");
+            result.modified_self_nodes.insert(node_id, *summary);
         }
         for frame_id in self.modified_frame_agg.drain() {
             result.frames.insert(

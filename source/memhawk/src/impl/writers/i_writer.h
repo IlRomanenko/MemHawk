@@ -17,6 +17,12 @@ public:
     virtual void UpdateModules() = 0;
     virtual void AccountSnapshot(const SummariesMap& summaries, const AllocSummary& total) = 0;
     virtual void FlushData() = 0;
+
+    // default implementation: plain FlushData
+    virtual void Finalize()
+    {
+        FlushData();
+    }
 };
 
 class IWritersFactory

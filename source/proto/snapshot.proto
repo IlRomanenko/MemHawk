@@ -12,9 +12,21 @@ message AllocSummary
     uint64 totalBytes = 5;
 }
 
+enum TraceKind
+{
+    Application = 0;
+    MemHawk = 1;
+};
+
+message TraceId
+{
+    uint32 value = 1;
+    TraceKind kind = 2;
+}
+
 message TracedAllocSummary
 {
-    uint32 traceId = 1;
+    TraceId traceId = 1;
     AllocSummary actual = 2;
 }
 
@@ -26,7 +38,7 @@ message StacktracePtr
 
 message Stacktrace
 {
-    uint32 traceId = 1;
+    TraceId traceId = 1;
     repeated uint32 ptrId = 2;
 }
 
@@ -38,9 +50,17 @@ message ElfInfo
     {
         uint64 addr = 1;
         uint64 size = 2;
+        // ELF program-header type (for example PT_LOAD).
+        uint32 programHeaderType = 3;
     };
     repeated Segment segments = 3;
 };
+
+message CaptureTimeZone
+{
+    string name = 1;
+    int64 secondsOffset = 2;
+}
 
 message ProcessInfo
 {
@@ -48,16 +68,35 @@ message ProcessInfo
     string processFullPath = 2;
     uint32 pid = 3;
     uint64 startTimestamp = 4;
+    // Current supported version: 1
+    uint32 formatVersion = 5;
+    // Effective sampling interval in bytes. Zero means exact tracking
+    uint32 samplingIntervalBytes = 6;
+    optional CaptureTimeZone timeZone = 7;
+}
+
+enum ProfilingState
+{
+    Running = 0;
+    Finished = 1;
 }
 
 message Snapshot
 {
+    // Unix epoch time in nanoseconds
     uint64 timestamp = 1;
+
     repeated TracedAllocSummary changed = 2;
     repeated StacktracePtr ptrIds = 3;
     repeated Stacktrace stacktraces = 4;
     repeated ElfInfo loadedSo = 5;
 
-    ProcessInfo process = 6;
+    optional ProcessInfo process = 6; // not used yet
     AllocSummary total = 7;
+
+    // Starting from 1
+    uint64 sequenceId = 8;
+
+    // Finished in the last snapshot of a process that stopped profiling
+    ProfilingState profilingState = 9;
 }

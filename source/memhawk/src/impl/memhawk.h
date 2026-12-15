@@ -97,6 +97,7 @@ private:
     void TrackingWorker();
     void WorkerUpdateData();
     void WorkerPrintData();
+    void WorkerFinalize();
     void WorkerAccountThreadTracker(ThreadTracker* tracker);
 
     // Postponed allocs handlers

@@ -213,4 +213,45 @@ TEST_F(ProtobufWriterFixture, AccountSnapshot_MultipleWrites_ExpectOk)
     }
 }
 
+TEST_F(ProtobufWriterFixture, Finalize_ExpectOnlyLastSnapshotFinished)
+{
+    {
+        writers::ProtobufWriter writer{m_cfg, m_finderMock};
+        writer.AccountSnapshot({{TraceId1, Summary1}}, Summary1);
+        writer.FlushData();
+        writer.Finalize();
+    }
+    std::vector<proto::Snapshot> snapshots;
+    ReadSnapshots(snapshots);
+
+    ASSERT_EQ(snapshots.size(), 3);
+    for (size_t i = 0; i < snapshots.size(); i++)
+    {
+        EXPECT_EQ(snapshots[i].sequenceid(), i + 1);
+        EXPECT_EQ(snapshots[i].profilingstate(),
+                  i + 1 == snapshots.size() ? proto::ProfilingState::Finished : proto::ProfilingState::Running);
+    }
+}
+
+TEST_F(ProtobufWriterFixture, AccountSnapshot_InternalTrace_ExpectMemhawkKindAndPlainValue)
+{
+    constexpr TraceId InternalTraceId{5, TraceId::InternalTag{}};
+    {
+        writers::ProtobufWriter writer{m_cfg, m_finderMock};
+        writer.AccountSnapshot({{TraceId1, Summary1}, {InternalTraceId, Summary2}}, Summary1);
+        writer.Finalize();
+    }
+    std::vector<proto::Snapshot> snapshots;
+    ReadSnapshots(snapshots);
+
+    ASSERT_EQ(snapshots.size(), 2);
+    ASSERT_EQ(snapshots[1].changed_size(), 2);
+    const auto& application = snapshots[1].changed(0);
+    const auto& memhawk = snapshots[1].changed(1);
+    EXPECT_EQ(memhawk.traceid().kind(), proto::TraceKind::MemHawk);
+    EXPECT_EQ(memhawk.traceid().value(), 5);
+    EXPECT_EQ(application.traceid().kind(), proto::TraceKind::Application);
+    EXPECT_EQ(application.traceid().value(), 1);
+}
+
 } // namespace memhawk

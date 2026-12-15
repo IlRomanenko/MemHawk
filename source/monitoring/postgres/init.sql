@@ -8,13 +8,13 @@ CREATE TABLE IF NOT EXISTS profiling.processes
     start_time BigInt NOT NULL,
 
     -- for debugging purposes
-    created_at TIMESTAMPTZ DEFAULT NOW()    
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_processes_pid_name_time 
+CREATE INDEX IF NOT EXISTS idx_processes_pid_name_time
 ON profiling.processes (process_pid, process_name, start_time);
 
-ALTER TABLE profiling.processes 
+ALTER TABLE profiling.processes
 ADD CONSTRAINT complex_key_unique_constraint
 UNIQUE (process_pid, process_name, start_time);
 

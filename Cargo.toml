@@ -37,6 +37,7 @@ serde = { version = "1.0.228" }
 
 # protobufs
 prost = "0.14.6"
+prost-build = "0.14.6"
 
 # enums
 strum = { version = "0.28.0", features = ["derive"] }
@@ -51,6 +52,8 @@ derive_more = { version = "2.0.1", features = [
 wholesym = "0.8.1"
 # hash table
 rustc-hash = "2.1.1"
+# gzip for the pprof export
+flate2 = "1"
 
 [profile.dev]
 opt-level = 2

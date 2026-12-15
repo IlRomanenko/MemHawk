@@ -9,9 +9,9 @@ pub struct SavedState {
 }
 
 impl SavedState {
-    pub fn compress(state: Vec<u8>) -> anyhow::Result<Self> {
+    pub fn compress(state: &[u8]) -> anyhow::Result<Self> {
         let original_size = state.len();
-        let compressed = zstd::bulk::compress(&state, 0)?;
+        let compressed = zstd::bulk::compress(state, 0)?;
         let checksum = sha2::Sha256::digest(&compressed);
         Ok(Self {
             state: compressed,
@@ -30,6 +30,9 @@ impl SavedState {
 
     pub fn is_valid(&self) -> bool {
         let checksum = sha2::Sha256::digest(&self.state);
-        checksum.to_vec().eq(&self.checksum)
+        checksum[..] == self.checksum
     }
 }
+
+#[cfg(test)]
+mod tests;

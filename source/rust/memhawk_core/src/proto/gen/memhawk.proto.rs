@@ -15,9 +15,17 @@ pub struct AllocSummary {
 }
 #[derive(bitcode::Encode, bitcode::Decode)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct TracedAllocSummary {
+pub struct TraceId {
     #[prost(uint32, tag = "1")]
-    pub trace_id: u32,
+    pub value: u32,
+    #[prost(enumeration = "TraceKind", tag = "2")]
+    pub kind: i32,
+}
+#[derive(bitcode::Encode, bitcode::Decode)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TracedAllocSummary {
+    #[prost(message, optional, tag = "1")]
+    pub trace_id: ::core::option::Option<TraceId>,
     #[prost(message, optional, tag = "2")]
     pub actual: ::core::option::Option<AllocSummary>,
 }
@@ -32,8 +40,8 @@ pub struct StacktracePtr {
 #[derive(bitcode::Encode, bitcode::Decode)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Stacktrace {
-    #[prost(uint32, tag = "1")]
-    pub trace_id: u32,
+    #[prost(message, optional, tag = "1")]
+    pub trace_id: ::core::option::Option<TraceId>,
     #[prost(uint32, repeated, tag = "2")]
     pub ptr_id: ::prost::alloc::vec::Vec<u32>,
 }
@@ -56,7 +64,18 @@ pub mod elf_info {
         pub addr: u64,
         #[prost(uint64, tag = "2")]
         pub size: u64,
+        /// ELF program-header type (for example PT_LOAD).
+        #[prost(uint32, tag = "3")]
+        pub program_header_type: u32,
     }
+}
+#[derive(bitcode::Encode, bitcode::Decode)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CaptureTimeZone {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(int64, tag = "2")]
+    pub seconds_offset: i64,
 }
 #[derive(bitcode::Encode, bitcode::Decode)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -69,10 +88,19 @@ pub struct ProcessInfo {
     pub pid: u32,
     #[prost(uint64, tag = "4")]
     pub start_timestamp: u64,
+    /// Current supported version: 1
+    #[prost(uint32, tag = "5")]
+    pub format_version: u32,
+    /// Effective sampling interval in bytes. Zero means exact tracking
+    #[prost(uint32, tag = "6")]
+    pub sampling_interval_bytes: u32,
+    #[prost(message, optional, tag = "7")]
+    pub time_zone: ::core::option::Option<CaptureTimeZone>,
 }
 #[derive(bitcode::Encode, bitcode::Decode)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
+    /// Unix epoch time in nanoseconds
     #[prost(uint64, tag = "1")]
     pub timestamp: u64,
     #[prost(message, repeated, tag = "2")]
@@ -83,8 +111,69 @@ pub struct Snapshot {
     pub stacktraces: ::prost::alloc::vec::Vec<Stacktrace>,
     #[prost(message, repeated, tag = "5")]
     pub loaded_so: ::prost::alloc::vec::Vec<ElfInfo>,
+    /// not used yet
     #[prost(message, optional, tag = "6")]
     pub process: ::core::option::Option<ProcessInfo>,
     #[prost(message, optional, tag = "7")]
     pub total: ::core::option::Option<AllocSummary>,
+    /// Starting from 1
+    #[prost(uint64, tag = "8")]
+    pub sequence_id: u64,
+    /// Finished in the last snapshot of a process that stopped profiling
+    #[prost(enumeration = "ProfilingState", tag = "9")]
+    pub profiling_state: i32,
+}
+#[derive(bitcode::Encode, bitcode::Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TraceKind {
+    Application = 0,
+    MemHawk = 1,
+}
+impl TraceKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Application => "Application",
+            Self::MemHawk => "MemHawk",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "Application" => Some(Self::Application),
+            "MemHawk" => Some(Self::MemHawk),
+            _ => None,
+        }
+    }
+}
+#[derive(bitcode::Encode, bitcode::Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProfilingState {
+    Running = 0,
+    Finished = 1,
+}
+impl ProfilingState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Running => "Running",
+            Self::Finished => "Finished",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "Running" => Some(Self::Running),
+            "Finished" => Some(Self::Finished),
+            _ => None,
+        }
+    }
 }

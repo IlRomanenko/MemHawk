@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <zstd.h>
 
@@ -74,7 +76,14 @@ bool ReadFrame(std::ifstream& input, google::protobuf::MessageLite& message)
     return true;
 }
 
-using Traces = std::unordered_map<uint32_t, Summary>;
+using TraceKey = std::pair<memhawk::proto::TraceKind, uint32_t>;
+using Traces = std::map<TraceKey, Summary>;
+
+TraceKey ReadTraceId(const memhawk::proto::TraceId& trace)
+{
+    ICHECK(memhawk::proto::TraceKind_IsValid(trace.kind()), "unknown protobuf trace kind");
+    return {trace.kind(), trace.value()};
+}
 
 // The writer rounds each count per trace and rounds the process total
 // independently. Allow up to half a unit per trace for that difference.
@@ -92,21 +101,57 @@ Traces ReadProfile(const char* path, bool sampled)
     memhawk::proto::ProcessInfo process;
     ICHECK(ReadFrame(input, process), "missing process header");
     ICHECK(process.pid() != 0, "missing process ID in the profile header");
+    ICHECK(process.formatversion() == 1, "unexpected protobuf format version");
+    ICHECK(process.samplingintervalbytes() == (sampled ? 32U : 0U), "unexpected protobuf sampling interval");
+    if (process.has_timezone())
+    {
+        ICHECK(!process.timezone().name().empty(), "a capture time zone is missing its name");
+    }
 
     Traces traces;
+    std::set<TraceKey> stacktraces;
+    std::unordered_set<uint32_t> pointers;
+    constexpr TraceKey UnresolvedTrace{memhawk::proto::TraceKind::Application, 0};
     memhawk::proto::Snapshot snapshot;
-    size_t frames = 0;
+    uint64_t frames = 0;
+    bool finished = false;
     while (ReadFrame(input, snapshot))
     {
+        // Only the dump that profiling stops with is marked finished.
+        ICHECK(!finished, "a protobuf snapshot before the last one is marked finished");
+        finished = snapshot.profilingstate() == memhawk::proto::ProfilingState::Finished;
         ++frames;
+        ICHECK(snapshot.sequenceid() == frames, "nonconsecutive protobuf snapshot sequence");
         ICHECK(snapshot.has_total(), "a protobuf snapshot is missing its process total");
-        std::unordered_set<uint32_t> changed;
+        for (const auto& pointer : snapshot.ptrids())
+        {
+            ICHECK(pointers.insert(pointer.ptrid()).second, "a pointer ID is defined more than once");
+        }
+        for (const auto& stacktrace : snapshot.stacktraces())
+        {
+            ICHECK(stacktrace.has_traceid(), "a stacktrace definition is missing its trace ID");
+            ICHECK(stacktraces.insert(ReadTraceId(stacktrace.traceid())).second,
+                   "a trace ID is defined more than once");
+            for (const uint32_t pointerId : stacktrace.ptrid())
+            {
+                ICHECK(pointers.contains(pointerId), "a stacktrace references an undefined pointer ID");
+            }
+        }
+
+        std::set<TraceKey> changed;
         for (const auto& entry : snapshot.changed())
         {
+            ICHECK(entry.has_traceid(), "a changed trace is missing its trace ID");
             ICHECK(entry.has_actual(), "a changed trace is missing its summary");
-            ICHECK(changed.insert(entry.traceid()).second, "a trace is repeated in one snapshot");
+            const auto trace = ReadTraceId(entry.traceid());
+            ICHECK(changed.insert(trace).second, "a trace is repeated in one snapshot");
+            // The internal tracker can report an overflow ID without a stacktrace.
+            if (trace.first == memhawk::proto::TraceKind::Application && trace != UnresolvedTrace)
+            {
+                ICHECK(stacktraces.contains(trace), "a changed application trace is missing its definition");
+            }
             // A changed row is cumulative for its trace.
-            traces.insert_or_assign(entry.traceid(), ReadSummary(entry.actual()));
+            traces.insert_or_assign(trace, ReadSummary(entry.actual()));
         }
 
         Summary total;
@@ -135,6 +180,7 @@ Traces ReadProfile(const char* path, bool sampled)
         ICHECK(consistent, "the process total differs from the sum of the trace summaries");
     }
     ICHECK(frames >= 2, "missing final allocation snapshot");
+    ICHECK(finished, "the last protobuf snapshot is not marked finished");
     return traces;
 }
 
@@ -151,7 +197,7 @@ void CheckTraces(const Traces& traces, const char* report, const std::array<Summ
         ICHECK(ids >> id, "too few trace IDs in the workload report");
         ICHECK(id != 0, "the workload reported a zero trace ID");
         ICHECK(seen.insert(id).second, "the workload reported a repeated trace ID");
-        const auto found = traces.find(id);
+        const auto found = traces.find({memhawk::proto::TraceKind::Application, id});
         ICHECK(found != traces.end(), "a workload trace is missing from the profile");
         const Summary& got = found->second;
         if (got != want)
@@ -186,7 +232,7 @@ void CheckLedger(const Traces& traces, const char* report, std::string_view tag,
         ICHECK(records >> expected.allocations >> expected.allocatedBytes >> expected.active >> expected.bytes >>
                    expected.overhead,
                "incomplete workload ledger");
-        const auto actual = traces.find(id);
+        const auto actual = traces.find({memhawk::proto::TraceKind::Application, id});
         ICHECK(actual != traces.end(), "an application trace of the workload ledger is missing from the profile");
         if (actual->second != expected)
         {

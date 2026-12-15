@@ -1,6 +1,8 @@
-use crate::postgres::state::SavedState;
 use sqlx::Row;
 use sqlx::postgres::PgConnectOptions;
+
+use super::state::SavedState;
+use crate::usecases::import::CheckpointStore;
 
 pub struct PostgresClient {
     pool: sqlx::postgres::PgPool,
@@ -27,7 +29,7 @@ impl PostgresClient {
 INSERT INTO profiling.processes (process_name, process_pid, start_time)
 VALUES ($1, $2, $3)
 ON CONFLICT (process_name, process_pid, start_time)
-DO UPDATE SET 
+DO UPDATE SET
     process_name = EXCLUDED.process_name  -- No-op update
 RETURNING process_id
             "#,
@@ -40,7 +42,7 @@ RETURNING process_id
         row.try_get::<i32, _>("process_id")
     }
 
-    pub async fn read_process_state(&self, process_id: i32) -> sqlx::Result<Option<SavedState>> {
+    async fn read_process_state(&self, process_id: i32) -> sqlx::Result<Option<SavedState>> {
         sqlx::query_as::<_, SavedState>(
             r#"
 SELECT
@@ -56,17 +58,13 @@ WHERE
         .await
     }
 
-    pub async fn save_process_state(
-        &self,
-        process_id: i32,
-        state: SavedState,
-    ) -> anyhow::Result<()> {
+    async fn save_process_state(&self, process_id: i32, state: SavedState) -> anyhow::Result<()> {
         sqlx::query(
             r#"
 INSERT INTO profiling.saved_states (process_id, state, original_size, checksum)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (process_id)
-DO UPDATE SET 
+DO UPDATE SET
     state = EXCLUDED.state,
     original_size = EXCLUDED.original_size,
     checksum = EXCLUDED.checksum
@@ -80,16 +78,18 @@ DO UPDATE SET
         .await?;
         Ok(())
     }
+}
 
-    pub async fn drop_process_state(&self, process_id: i32) -> anyhow::Result<()> {
-        sqlx::query(
-            r#"
-DELETE FROM profiling.saved_states WHERE process_id = $1
-            "#,
-        )
-        .bind(process_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+impl CheckpointStore for PostgresClient {
+    async fn load(&mut self, process_id: i32) -> anyhow::Result<Option<Vec<u8>>> {
+        match self.read_process_state(process_id).await? {
+            Some(state) => Ok(Some(state.decompress()?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn save(&mut self, process_id: i32, state: &[u8]) -> anyhow::Result<()> {
+        self.save_process_state(process_id, SavedState::compress(state)?)
+            .await
     }
 }

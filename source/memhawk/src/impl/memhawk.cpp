@@ -384,7 +384,7 @@ void MemHawk::TrackingWorker()
         WorkerPrintData();
     }
     WorkerUpdateData();
-    WorkerPrintData();
+    WorkerFinalize();
     LogInfo("Tracking worker finished");
 }
 
@@ -418,6 +418,11 @@ void MemHawk::WorkerAccountThreadTracker(ThreadTracker* tracker)
 void MemHawk::WorkerPrintData()
 {
     m_workerStorage->writer->FlushData();
+}
+
+void MemHawk::WorkerFinalize()
+{
+    m_workerStorage->writer->Finalize();
 }
 
 } // namespace memhawk

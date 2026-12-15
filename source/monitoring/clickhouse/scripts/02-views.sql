@@ -6,8 +6,8 @@ use profiling;
 -- process_id:Int32, value_type:String,
 -- from_time:DateTime64(9), to_time:DateTime64(9),
 -- diff_sign:Int32, pass_all:Boolean
-CREATE OR REPLACE VIEW flamegraph_view AS 
-SELECT 
+CREATE OR REPLACE VIEW flamegraph_view AS
+SELECT
     label || ':' || library || ':' || location as label,
     level,
     self_value as self,
@@ -22,7 +22,7 @@ FROM
                 value,
                 path
             FROM (
-                SELECT 
+                SELECT
                     leaf_node_id,
                     (right.value - ifNull(left.value, 0)) * {diff_sign:Int32} as value
                 FROM (
@@ -52,7 +52,7 @@ FROM
                     HAVING value != 0 -- eliminate empty frames
                 ) as left
                 USING (leaf_node_id)
-                WHERE 
+                WHERE
                     if({pass_all:Boolean}, 1 == 1, value > 0)
                     AND value != 0 -- eliminate empty frames
                 ORDER BY (leaf_node_id)
@@ -63,7 +63,7 @@ FROM
                     path
                 FROM
                     stacktraces
-                WHERE 
+                WHERE
                     process_id == {process_id:Int32}
                 ORDER BY (leaf_node_id)
             ) as b

@@ -4,6 +4,7 @@ use crate::symbolizer::SymbolizedFrame;
 use bitcode::{Decode, Encode};
 use derive_more::{Add, AddAssign, From, Into};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, From, Into, Hash, Add, AddAssign, Encode, Decode)]
 pub struct LocalizedFrameId(u32);
@@ -63,6 +64,13 @@ pub struct FrameLocalizer {
     next_frame_id: LocalizedFrameId,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct LocalizerStats {
+    localized_addresses: usize,
+    localized_frames: usize,
+    localized_names: usize,
+}
+
 impl FrameLocalizer {
     pub fn new(subscription: Rc<RefCell<dyn OnFrameLocalized>>) -> Self {
         let mut localizer = Self {
@@ -79,19 +87,12 @@ impl FrameLocalizer {
         localizer
     }
 
-    pub fn stats(&self) {
-        log::info!(
-            "FrameLocalizer::addr_to_localized_range.len(): {}",
-            self.addr_to_localized_range.len()
-        );
-        log::info!(
-            "FrameLocalizer::localized_frames.len(): {}",
-            self.localized_frames.len()
-        );
-        log::info!(
-            "FrameLocalizer::localized_names.len(): {}",
-            self.localized_names.len()
-        );
+    pub fn stats(&self) -> LocalizerStats {
+        LocalizerStats {
+            localized_addresses: self.addr_to_localized_range.len(),
+            localized_frames: self.localized_frames.len(),
+            localized_names: self.localized_names.len(),
+        }
     }
 
     fn add_predefined_node(&mut self, node_name: String, frame_id: LocalizedFrameId) {
@@ -147,7 +148,7 @@ impl FrameLocalizer {
             let name = LocalizedName {
                 name: frame.symbol_name,
                 location: "?".to_owned(),
-                library: frame.library_name.clone(),
+                library: frame.library_name,
             };
             self.add_new_localized_name(name);
             self.add_new_addr(addr, range);
@@ -169,22 +170,113 @@ impl FrameLocalizer {
     }
 
     fn add_new_localized_name(&mut self, name: LocalizedName) {
-        let new_name_id = self.next_frame_id;
-        let name_id = *self
-            .localized_names
-            .entry(name.clone())
-            .or_insert(new_name_id);
-        // Have inserted?
-        if name_id == new_name_id {
-            self.next_frame_id += LocalizedFrameId::from(1);
-            self.subscription.borrow_mut().on_new_name(&name, name_id);
-        }
+        let name_id = match self.localized_names.entry(name) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let name_id = self.next_frame_id;
+                let name = entry.key().clone();
+                entry.insert(name_id);
+                self.next_frame_id += LocalizedFrameId::from(1);
+                self.subscription.borrow_mut().on_new_name(&name, name_id);
+                name_id
+            }
+        };
         self.localized_frames.push(name_id);
     }
 
     fn add_new_addr(&mut self, vaddr: u64, range: VecRange) {
-        self.addr_to_localized_range
-            .entry(vaddr)
-            .insert_entry(range);
+        self.addr_to_localized_range.insert(vaddr, range);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::symbolizer::InlinedFrame;
+
+    #[derive(Default)]
+    struct RecordingSubscription {
+        names: Vec<(LocalizedName, LocalizedFrameId)>,
+    }
+
+    impl OnFrameLocalized for RecordingSubscription {
+        fn on_new_name(&mut self, name: &LocalizedName, name_id: LocalizedFrameId) {
+            self.names.push((name.clone(), name_id));
+        }
+    }
+
+    fn new_localizer() -> (FrameLocalizer, Rc<RefCell<RecordingSubscription>>) {
+        let subscription = Rc::new(RefCell::new(RecordingSubscription::default()));
+        (FrameLocalizer::new(subscription.clone()), subscription)
+    }
+
+    fn frame(name: &str, library: &str) -> SymbolizedFrame {
+        SymbolizedFrame {
+            symbol_name: name.to_owned(),
+            library_name: Arc::new(library.to_owned()),
+            inlined: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    #[test]
+    fn localizes_inline_frames_in_order_and_reuses_names_across_addresses() {
+        let (mut localizer, subscription) = new_localizer();
+        let inline_frame = SymbolizedFrame {
+            symbol_name: "ignored-symbol".to_owned(),
+            library_name: Arc::new("libexample.so".to_owned()),
+            inlined: vec![
+                InlinedFrame {
+                    name: "inline_leaf".to_owned(),
+                    location: "example.cc:10".to_owned(),
+                },
+                InlinedFrame {
+                    name: "caller".to_owned(),
+                    location: "example.cc:20".to_owned(),
+                },
+            ],
+            offset: 0x10,
+        };
+
+        let first = localizer.process_symbolized_frame(0x1000, inline_frame.clone());
+        let second = localizer.process_symbolized_frame(0x2000, inline_frame);
+
+        let mut first_path = Vec::new();
+        localizer.append_localized_range(&first, &mut first_path);
+        let mut second_path = Vec::new();
+        localizer.append_localized_range(&second, &mut second_path);
+        assert_eq!(first_path, second_path);
+        assert_eq!(
+            first_path,
+            [LocalizedFrameId::from(3), LocalizedFrameId::from(4)]
+        );
+        assert_eq!(subscription.borrow().names.len(), 5);
+        assert_eq!(subscription.borrow().names[3].0.name, "inline_leaf");
+        assert_eq!(subscription.borrow().names[4].0.name, "caller");
+    }
+
+    #[test]
+    fn restore_keeps_cached_ranges_and_next_name_id() {
+        let (mut localizer, subscription) = new_localizer();
+        let range = localizer.process_symbolized_frame(0x1000, frame("first", "libexample.so"));
+        let state = localizer.save();
+
+        let restored_subscription = Rc::new(RefCell::new(RecordingSubscription::default()));
+        let mut restored = FrameLocalizer::restore(state, restored_subscription.clone());
+        let mut cached_path = Vec::new();
+        restored.append_localized_range(&range, &mut cached_path);
+        assert_eq!(cached_path, [LocalizedFrameId::from(3)]);
+
+        let existing = restored.process_symbolized_frame(0x2000, frame("first", "libexample.so"));
+        let next = restored.process_symbolized_frame(0x3000, frame("second", "libexample.so"));
+        let mut existing_path = Vec::new();
+        restored.append_localized_range(&existing, &mut existing_path);
+        let mut next_path = Vec::new();
+        restored.append_localized_range(&next, &mut next_path);
+        assert_eq!(existing_path, [LocalizedFrameId::from(3)]);
+        assert_eq!(next_path, [LocalizedFrameId::from(4)]);
+        assert_eq!(restored_subscription.borrow().names.len(), 1);
+        assert_eq!(restored_subscription.borrow().names[0].0.name, "second");
+        assert_eq!(subscription.borrow().names.len(), 4);
     }
 }

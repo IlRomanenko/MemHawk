@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS raw_data
 
 -- Frame data
     timestamp DateTime64(9),
+    snapshot_sequence UInt64, -- unique and growing from 1 to infinity
     leaf_node_id UInt32,
 
 -- Actual memory profiling data
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS raw_data
     value Int64
 )
 ENGINE = MergeTree()
-ORDER BY (process_id, value_type, leaf_node_id, timestamp);
+ORDER BY (process_id, value_type, timestamp, leaf_node_id);
 
 -- Aggregated value for each label -> self value and all subtree, for each path first occurence is used
 CREATE TABLE IF NOT EXISTS timeseries
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS timeseries
 
 -- Frame data
     timestamp DateTime64(9),
+    snapshot_sequence UInt64, -- unique and growing from 1 to infinity
     label_id UInt32,
 
     value_type Enum('active_size' = 1, 'active_count' = 2, 'total_size' = 3, 'total_count' = 4, 'overhead' = 5),
@@ -38,7 +40,7 @@ ENGINE = MergeTree()
 ORDER BY (process_id, value_type, label_id, timestamp);
 
 
-CREATE TABLE memory_peaks
+CREATE TABLE IF NOT EXISTS memory_peaks
 (
     process_id Int32,
     value_type Enum('active_size' = 1, 'active_count' = 2, 'total_size' = 3, 'total_count' = 4, 'overhead' = 5),
@@ -47,7 +49,7 @@ CREATE TABLE memory_peaks
 ENGINE = AggregatingMergeTree
 ORDER BY (process_id, value_type);
 
-CREATE MATERIALIZED VIEW memory_peaks_mv TO memory_peaks AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS memory_peaks_mv TO memory_peaks AS
 SELECT
     process_id,
     value_type,

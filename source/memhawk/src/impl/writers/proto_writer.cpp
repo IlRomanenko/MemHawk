@@ -56,6 +56,7 @@ int iterate_dl_headers(struct dl_phdr_info* info, size_t /*size*/, void* data)
         auto* segment = loadedSo->add_segments();
         segment->set_addr(info->dlpi_phdr[i].p_vaddr);
         segment->set_size(info->dlpi_phdr[i].p_memsz);
+        segment->set_programheadertype(info->dlpi_phdr[i].p_type);
     }
 
     return 0;
@@ -143,6 +144,9 @@ void ProtobufWriter::FlushData()
     const auto now = std::chrono::system_clock::now();
     const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     snapshot->set_timestamp(static_cast<uint64_t>(nowNs));
+    snapshot->set_sequenceid(m_sequenceId);
+    m_sequenceId++;
+    snapshot->set_profilingstate(m_finished ? proto::ProfilingState::Finished : proto::ProfilingState::Running);
 
     FillAllocSummary(snapshot->mutable_total(), m_total);
     for (const auto& traceId : m_changedSummaries)
@@ -153,12 +157,18 @@ void ProtobufWriter::FlushData()
             m_writtenTraces.insert(traceId);
         }
         auto* changedSummary = snapshot->add_changed();
-        FillChangedSummary(traceId, changedSummary);
+        FillChangedSummary(changedSummary, traceId);
     }
 
     WriteMessage(snapshot);
     m_changedSummaries.clear();
     m_arena.Reset();
+}
+
+void ProtobufWriter::Finalize()
+{
+    m_finished = true;
+    FlushData();
 }
 
 void ProtobufWriter::FillProcessInfo(proto::ProcessInfo* info)
@@ -168,6 +178,28 @@ void ProtobufWriter::FillProcessInfo(proto::ProcessInfo* info)
     info->set_pid(static_cast<uint32_t>(getpid()));
     const auto startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(m_startTime.time_since_epoch()).count();
     info->set_starttimestamp(static_cast<uint64_t>(startNs));
+    info->set_formatversion(FormatVersion);
+    info->set_samplingintervalbytes(sampling::GetEffectiveSamplingInterval());
+    FillTimeZone(info);
+}
+
+void ProtobufWriter::FillTimeZone(proto::ProcessInfo* processInfo)
+try
+{
+    const auto zone = std::chrono::get_tzdb().current_zone();
+    if (!zone)
+    {
+        return;
+    }
+    const auto info = zone->get_info(m_startTime);
+
+    auto timezone = processInfo->mutable_timezone();
+    *timezone->mutable_name() = zone->name();
+    timezone->set_secondsoffset(info.offset.count());
+}
+catch (...)
+{
+    return;
 }
 
 void ProtobufWriter::FillAllocSummary(proto::AllocSummary* protoSummary, const AllocSummary& summary)
@@ -179,11 +211,20 @@ void ProtobufWriter::FillAllocSummary(proto::AllocSummary* protoSummary, const A
     protoSummary->set_totalcount(summary.totalCount.Rounded());
 }
 
-void ProtobufWriter::FillChangedSummary(TraceId traceId, proto::TracedAllocSummary* tracedSummary)
+void ProtobufWriter::FillChangedSummary(proto::TracedAllocSummary* tracedSummary, TraceId traceId)
 {
     const auto& summary = m_localSummaries[traceId];
-    tracedSummary->set_traceid(traceId.GetTraceId());
+    FillTraceId(tracedSummary->mutable_traceid(), traceId);
     FillAllocSummary(tracedSummary->mutable_actual(), summary);
+}
+
+void ProtobufWriter::FillTraceId(proto::TraceId* protoTraceId, TraceId traceId)
+{
+    const bool isInternal = traceId.IsInternal();
+    const auto traceKind = isInternal ? proto::TraceKind::MemHawk : proto::TraceKind::Application;
+    const auto value = isInternal ? traceId.GetTraceId(TraceId::InternalTag{}) : traceId.GetTraceId();
+    protoTraceId->set_value(value);
+    protoTraceId->set_kind(traceKind);
 }
 
 void ProtobufWriter::AddStacktrace(TraceId traceId, proto::Snapshot* snapshot)
@@ -194,7 +235,7 @@ void ProtobufWriter::AddStacktrace(TraceId traceId, proto::Snapshot* snapshot)
         return;
     }
     auto* stacktrace = snapshot->add_stacktraces();
-    stacktrace->set_traceid(traceId.GetTraceId());
+    FillTraceId(stacktrace->mutable_traceid(), traceId);
     for (const auto& ptr : trace->GetTrace())
     {
         const auto ptrValue = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr)) - 1;

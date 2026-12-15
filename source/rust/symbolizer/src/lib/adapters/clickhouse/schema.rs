@@ -34,6 +34,7 @@ pub struct RawDataRow {
     // Frame data
     #[serde(with = "clickhouse::serde::time::datetime64::nanos")]
     pub timestamp: OffsetDateTime, // DateTime64(9)
+    pub snapshot_sequence: u64,
     pub leaf_node_id: u32,
 
     // Actual memory profiling data
@@ -49,6 +50,7 @@ pub struct TimeseriesRow {
     // Frame data
     #[serde(with = "clickhouse::serde::time::datetime64::nanos")]
     pub timestamp: OffsetDateTime, // DateTime64(9)
+    pub snapshot_sequence: u64,
     pub label_id: u32,
 
     pub value_type: ValueType,

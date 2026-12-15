@@ -15,4 +15,7 @@ serde.workspace = true
 log.workspace = true
 
 [build-dependencies]
-prost-build = "0.14.6"
+prost-build.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }

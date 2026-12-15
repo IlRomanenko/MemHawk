@@ -7,6 +7,8 @@ if(scenario STREQUAL "sampling")
     # The scale is pinned: the workload keeps its reference weights in units of 1 / 512, like the
     # profiler's default scale, and the checker compares the rounded results exactly.
     string(APPEND opts ":sampling.enabled=1:sampling.bytes_interval=32:sampling.scaling_coef=512")
+else()
+    string(APPEND opts ":sampling.enabled=0")
 endif()
 string(APPEND opts ":memhawk.writers.proto_writer.filename=${profile}")
 

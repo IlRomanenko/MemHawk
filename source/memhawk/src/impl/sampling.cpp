@@ -52,6 +52,11 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE bool IsEnabled()
     return gl_config.sampleIntervalBytes > MinSampleIntervalBytes;
 }
 
+ABSL_ATTRIBUTE_ALWAYS_INLINE uint32_t GetEffectiveSamplingInterval()
+{
+    return gl_config.sampleIntervalBytes;
+}
+
 ABSL_ATTRIBUTE_ALWAYS_INLINE double Weight(uint64_t size)
 {
     if (!IsEnabled())

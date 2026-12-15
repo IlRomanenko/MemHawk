@@ -1,12 +1,13 @@
 #pragma once
 
-#include "alloc_info.h"
+#include "alloc_summary.h"
 #include "config.h"
 #include "i_stacktrace_tracker.h"
 #include "thread_tracker.h"
 #include "writers/i_writer.h"
 
 #include <absl/container/btree_map.h>
+#include <absl/container/btree_set.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
 #include <google/protobuf/arena.h>
@@ -36,6 +37,7 @@ public:
     void UpdateModules() override;
     void AccountSnapshot(const SummariesMap& summaries, const AllocSummary& total) override;
     void FlushData() override;
+    void Finalize() override;
 
 private:
     void WriteUint64BigEndian(uint64_t value);
@@ -43,11 +45,15 @@ private:
     void WriteMessage(google::protobuf::MessageLite* message);
     void FillAllocSummary(proto::AllocSummary* protoSummary, const AllocSummary& summary);
     void FillProcessInfo(proto::ProcessInfo* info);
-    void FillChangedSummary(TraceId traceId, proto::TracedAllocSummary* tracedSummary);
+    void FillChangedSummary(proto::TracedAllocSummary* tracedSummary, TraceId traceId);
+    void FillTimeZone(proto::ProcessInfo* processInfo);
+    void FillTraceId(proto::TraceId* protoTraceId, TraceId traceId);
 
     void AddStacktrace(TraceId traceId, proto::Snapshot* snapshot);
 
 private:
+    constexpr static uint32_t FormatVersion = 1;
+
     ProtobufWriterConfig m_cfg;
     std::shared_ptr<IStacktraceFinder> m_finder;
 
@@ -60,13 +66,16 @@ private:
     AllocSummary m_total;
 
     absl::btree_map<TraceId, AllocSummary> m_localSummaries; // use btree instead of hashmap in order to save space
-    absl::flat_hash_set<TraceId> m_changedSummaries;
+    absl::btree_set<TraceId> m_changedSummaries;
     absl::flat_hash_set<TraceId> m_writtenTraces;
     absl::flat_hash_map<uint64_t, uint32_t> m_ptrMap;
 
     bool m_updateModules{true};
+    bool m_finished{false};
 
     std::chrono::system_clock::time_point m_startTime;
+
+    uint64_t m_sequenceId{1};
 };
 
 } // namespace writers

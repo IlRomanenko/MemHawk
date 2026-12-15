@@ -39,6 +39,14 @@ public:
         }
     }
 
+    void Finalize() override
+    {
+        for (auto& writer : m_writers)
+        {
+            writer->Finalize();
+        }
+    }
+
     void AddWriter(std::unique_ptr<IWriterStrategy> writer)
     {
         m_writers.push_back(std::move(writer));
