@@ -3,7 +3,7 @@ project(monitoring)
 install(
     DIRECTORY
         clickhouse
-        grafana 
+        grafana
         postgres
     DESTINATION
         ${CMAKE_INSTALL_PREFIX}/memhawk/monitoring

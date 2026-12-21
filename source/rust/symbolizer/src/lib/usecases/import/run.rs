@@ -48,7 +48,13 @@ pub async fn run(
     )
     .await?;
     let process_id = postgres_client
-        .get_process_id(&process_info.process_short_name, pid, start_timestamp)
+        .get_process_id(
+            &process_info.process_short_name,
+            pid,
+            start_timestamp,
+            process_info.sampling_interval_bytes,
+            process_info.time_zone.as_ref(),
+        )
         .await?;
 
     log::info!("Got process_id: {process_id}");

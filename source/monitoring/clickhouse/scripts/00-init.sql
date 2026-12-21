@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS memory_peaks
 (
     process_id Int32,
     value_type Enum('active_size' = 1, 'active_count' = 2, 'total_size' = 3, 'total_count' = 4, 'overhead' = 5),
-    peak_ts AggregateFunction(argMax, DateTime64(9), Int64)
+    peak_sequence AggregateFunction(argMax, UInt64, Tuple(Int64, UInt64))
 )
 ENGINE = AggregatingMergeTree
 ORDER BY (process_id, value_type);
@@ -53,7 +53,7 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS memory_peaks_mv TO memory_peaks AS
 SELECT
     process_id,
     value_type,
-    argMaxState(timestamp, total_value) AS peak_ts
+    argMaxState(snapshot_sequence, (total_value, snapshot_sequence)) AS peak_sequence
 FROM timeseries
 WHERE label_id == 0 -- root node
 GROUP BY (process_id, value_type);

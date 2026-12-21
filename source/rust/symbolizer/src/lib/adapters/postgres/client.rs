@@ -1,3 +1,4 @@
+use memhawk_core::proto::schema::CaptureTimeZone;
 use sqlx::Row;
 use sqlx::postgres::PgConnectOptions;
 
@@ -23,20 +24,27 @@ impl PostgresClient {
         process_name: &str,
         process_pid: i32,
         start_timestamp: i64,
+        sampling_interval_bytes: u32,
+        time_zone: Option<&CaptureTimeZone>,
     ) -> sqlx::Result<i32> {
         let row = sqlx::query(
             r#"
-INSERT INTO profiling.processes (process_name, process_pid, start_time)
-VALUES ($1, $2, $3)
+INSERT INTO profiling.processes (process_name, process_pid, start_time, sampling_interval_bytes, time_zone, time_zone_utc_offset_seconds)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (process_name, process_pid, start_time)
 DO UPDATE SET
-    process_name = EXCLUDED.process_name  -- No-op update
+    sampling_interval_bytes = EXCLUDED.sampling_interval_bytes,
+    time_zone = EXCLUDED.time_zone,
+    time_zone_utc_offset_seconds = EXCLUDED.time_zone_utc_offset_seconds
 RETURNING process_id
             "#,
         )
         .bind(process_name)
         .bind(process_pid)
         .bind(start_timestamp)
+        .bind(i64::from(sampling_interval_bytes))
+        .bind(time_zone.map(|value| value.name.as_str()))
+        .bind(time_zone.map(|value| value.seconds_offset))
         .fetch_one(&self.pool)
         .await?;
         row.try_get::<i32, _>("process_id")

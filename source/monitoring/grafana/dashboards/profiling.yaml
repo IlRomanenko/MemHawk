@@ -1,0 +1,4374 @@
+apiVersion: dashboard.grafana.app/v2
+kind: Dashboard
+metadata:
+  name: adlkpd2
+  generation: 1
+  creationTimestamp: '2026-12-21T12:00:00Z'
+  labels: {}
+  annotations: {}
+spec:
+  annotations:
+    - kind: AnnotationQuery
+      spec:
+        query:
+          kind: DataQuery
+          group: grafana
+          version: v0
+          spec:
+            limit: 100
+            matchAny: false
+            tags: []
+            type: dashboard
+        enable: true
+        hide: true
+        iconColor: rgba(0, 211, 255, 1)
+        name: Annotations & Alerts
+        builtIn: true
+  cursorSync: Crosshair
+  editable: true
+  elements:
+    panel-16:
+      kind: Panel
+      spec:
+        id: 16
+        title: Show full capture
+        description: >-
+          Set the time range to the first and last recorded snapshots of this
+          process, with five seconds of padding on each side.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.26.0
+                      queryType: table
+                      rawSql: |-
+                        WITH
+                            toUnixTimestamp64Nano(min(timestamp)) as capture_from,
+                            toUnixTimestamp64Nano(max(timestamp)) as capture_to,
+                            greatest(intDiv(capture_to - capture_from, 20), 1000000000) as padding
+                        SELECT
+                            fromUnixTimestamp64Nano(capture_from - padding) as time_from,
+                            fromUnixTimestamp64Nano(capture_to + padding) as time_to,
+                            concat(
+                            formatDateTime(time_from, '%F %T', 'UTC'),
+                            ' - ',
+                            formatDateTime(time_to, '%F %T', 'UTC'),
+                            ' UTC'
+                            ) as button_text
+                        FROM
+                          profiling.timeseries
+                        WHERE
+                          process_id == ${process_id}
+                          AND value_type == 'active_size'
+                          AND label_id == 0
+                        HAVING count() > 0;
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: williamvenner-timepickerbuttons-panel
+          version: 4.1.1
+          spec:
+            options:
+              buttonTextOption: button_text
+              displayButtonsHorizontal: false
+              displayStyle: button
+              primaryFieldOption: primary
+              primaryFieldValueOption: '1'
+              timeFromOption: time_from
+              timeToOption: time_to
+            fieldConfig:
+              defaults: {}
+              overrides: []
+    panel-22:
+      kind: Panel
+      spec:
+        id: 22
+        title: Cumulative allocated bytes (all time)
+        description: >-
+          All bytes requested by each allocation stack over the entire capture,
+          including bytes later freed. Changing the time range leaves this total
+          unchanged.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        columns:
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                        limit: 1000
+                        meta: {}
+                        mode: list
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: flamegraphs
+                      editorType: sql
+                      format: 0
+                      meta:
+                        builderOptions:
+                          columns:
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                          limit: 1000
+                          meta: {}
+                          mode: list
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: flamegraphs
+                      pluginVersion: 4.14.0
+                      queryType: timeseries
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'total_size',
+                                diff_sign = 1,
+                                pass_all = True,
+                                from_time = '1970-01-01',
+                                to_time = '2199-01-01'
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-23:
+      kind: Panel
+      spec:
+        id: 23
+        title: Cumulative allocation count (all time)
+        description: >-
+          All allocations recorded for each stack over the entire capture,
+          including allocations later freed. A tracked replacement block counts
+          as a new allocation.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        columns:
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                        limit: 1000
+                        meta: {}
+                        mode: list
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: flamegraphs
+                      editorType: sql
+                      format: 0
+                      meta:
+                        builderOptions:
+                          columns:
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                          limit: 1000
+                          meta: {}
+                          mode: list
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: flamegraphs
+                      pluginVersion: 4.14.0
+                      queryType: timeseries
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'total_count',
+                                diff_sign = 1,
+                                pass_all = True,
+                                from_time = '1970-01-01',
+                                to_time = '2199-01-01'
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: sishort
+              overrides: []
+    panel-26:
+      kind: Panel
+      spec:
+        id: 26
+        title: Net growth by stack (allocations)
+        description: >-
+          Increase in live allocation count for each stack whose balance grew
+          between the first and last visible snapshots. Frees on the same stack
+          offset new allocations.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_count',
+                                diff_sign = 1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: sishort
+              overrides: []
+    panel-27:
+      kind: Panel
+      spec:
+        id: 27
+        title: Net decrease by stack (allocations)
+        description: >-
+          Decrease in live allocation count for each stack whose balance fell
+          between the first and last visible snapshots. Values are positive
+          magnitudes. Use Frees by allocation stack to see all frees.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_count',
+                                diff_sign = -1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: sishort
+              overrides: []
+    panel-32:
+      kind: Panel
+      spec:
+        id: 32
+        title: Net growth by stack (bytes)
+        description: >-
+          Increase in live bytes for each allocation stack whose balance grew
+          between the first and last visible snapshots. Releases on the same
+          stack offset new allocations.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_size',
+                                diff_sign = 1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-33:
+      kind: Panel
+      spec:
+        id: 33
+        title: Live bytes by function
+        description: >-
+          Highest live requested byte count per selected function in each time
+          bucket. Includes callees. Functions can share allocations, so adding
+          their values can double count memory.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            timeseries_view(
+                                process_id = ${process_id},
+                                value_type = 'active_size',
+                                from_time = $__fromTime_ms,
+                                to_time= $__toTime_ms,
+                                interval_ms=$__interval_ms,
+                                labels = [${possible_functions:raw}]
+                            );
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: true
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 0
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 1
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-34:
+      kind: Panel
+      spec:
+        id: 34
+        title: Live allocations by function
+        description: >-
+          Highest live allocation count per selected function in each time
+          bucket. Includes callees. Functions can share allocations, so adding
+          their values can double count objects.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            timeseries_view(
+                                process_id = ${process_id},
+                                value_type = 'active_count',
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms,
+                                interval_ms = $__interval_ms,
+                                labels = [${possible_functions:raw}]
+                            );
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: true
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: sishort
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 0
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 1
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-35:
+      kind: Panel
+      spec:
+        id: 35
+        title: Peak live bytes (all time)
+        description: >-
+          Allocation stacks at the highest recorded live byte count across the
+          whole capture. The last snapshot wins ties. The selected range does
+          not limit this graph.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        columns:
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                        limit: 1000
+                        meta: {}
+                        mode: list
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: flamegraphs
+                      editorType: sql
+                      format: 0
+                      meta:
+                        builderOptions:
+                          columns:
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                          limit: 1000
+                          meta: {}
+                          mode: list
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: flamegraphs
+                      pluginVersion: 4.14.0
+                      queryType: timeseries
+                      rawSql: |-
+                        WITH (
+                            SELECT
+                                argMaxMerge(peak_sequence)
+                            FROM
+                                profiling.memory_peaks
+                            WHERE
+                                process_id = ${process_id}
+                                AND value_type = 'active_size'
+                        ) as peak
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_by_sequence(
+                                process_id = ${process_id},
+                                value_type = 'active_size',
+                                diff_sign = 1,
+                                pass_all = True,
+                                from_sequence = 0,
+                                to_sequence = peak
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-4:
+      kind: Panel
+      spec:
+        id: 4
+        title: Live requested bytes
+        description: >-
+          The highest live requested byte count observed in each time bucket.
+          Includes tracked MemHawk allocations. Process RSS and allocator
+          fragmentation are outside this measurement.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        aggregates: []
+                        columns:
+                          - alias: total_value
+                            custom: false
+                            name: total_value
+                            type: Int64
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                          - condition: AND
+                            filterType: custom
+                            key: process_id
+                            label: process_id
+                            operator: '='
+                            type: Int32
+                            value: 0
+                        groupBy: []
+                        limit: 1000
+                        meta: {}
+                        mode: aggregate
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: timeseries
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          aggregates: []
+                          columns:
+                            - alias: total_value
+                              custom: false
+                              name: total_value
+                              type: Int64
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                            - condition: AND
+                              filterType: custom
+                              key: process_id
+                              label: process_id
+                              operator: '='
+                              type: Int32
+                              value: 0
+                          groupBy: []
+                          limit: 1000
+                          meta: {}
+                          mode: aggregate
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: timeseries
+                      pluginVersion: 4.12.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            $__timeInterval_ms(timestamp) as "time",
+                            max(total_value) AS active_bytes
+                        FROM
+                            "profiling"."timeseries"
+                        WHERE
+                            $__timeFilter_ms(timestamp)
+                            AND ( process_id = $process_id )
+                            AND label_id = 0
+                            AND value_type = 'active_size'
+                        GROUP BY ("time")
+                        ORDER BY "time" ASC
+                        ;
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 300
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 0
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 1
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: always
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-40:
+      kind: Panel
+      spec:
+        id: 40
+        title: Selected range
+        description: >-
+          Live values come from the last snapshot in the selected range. Peak is
+          the highest recorded live byte count in that range. Bytes allocated
+          and elapsed time span the first through last visible snapshots.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      pluginVersion: 4.25.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            argMaxIf(total_value, snapshot_sequence, value_type = 'active_size') AS "Live bytes",
+                            maxIf(total_value, value_type = 'active_size') AS "Peak live bytes",
+                            argMaxIf(total_value, snapshot_sequence, value_type = 'active_count') AS "Live allocations",
+                            argMaxIf(total_value, snapshot_sequence, value_type = 'total_size') -
+                                argMinIf(total_value, snapshot_sequence, value_type = 'total_size') AS "Bytes allocated",
+                            nullIf(
+                              greatest(
+                                0,
+                                (
+                                  toUnixTimestamp64Nano(argMax(timestamp, snapshot_sequence)) -
+                                  toUnixTimestamp64Nano(argMin(timestamp, snapshot_sequence))
+                                ) / 1e9
+                              ),
+                              0
+                            ) AS "Elapsed"
+                        FROM
+                          profiling.timeseries
+                        WHERE
+                          process_id = ${process_id}
+                          AND label_id = 0
+                          AND timestamp BETWEEN $__fromTime_ms AND $__toTime_ms
+                          AND value_type IN ('active_size', 'active_count', 'total_size')
+                        HAVING uniqExact(value_type) = 3
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: stat
+          version: 13.3.3
+          spec:
+            options:
+              colorMode: value
+              graphMode: none
+              justifyMode: auto
+              orientation: auto
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                  - lastNotNull
+                fields: ''
+                values: false
+              showPercentChange: false
+              textMode: auto
+              wideLayout: true
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                color:
+                  mode: thresholds
+                  fixedColor: '#ad46ff'
+                noValue: —
+              overrides:
+                - matcher:
+                    id: byName
+                    options: Live allocations
+                  properties:
+                    - id: unit
+                      value: short
+                - matcher:
+                    id: byName
+                    options: Elapsed
+                  properties:
+                    - id: unit
+                      value: s
+    panel-42:
+      kind: Panel
+      spec:
+        id: 42
+        title: Allocation and release throughput
+        description: >-
+          Tracked bytes per second. Each interval contributes to the bucket
+          containing its ending sample. Rates use measured elapsed time. A
+          bucket without measured time shows no value.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          allocated_per_second AS "Allocated",
+                          freed_per_second AS "Freed"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [0],
+                              scope = 'Total'
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: Bps
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides:
+                - matcher:
+                    id: byName
+                    options: Freed
+                  properties:
+                    - id: custom.lineStyle
+                      value:
+                        dash:
+                          - 7
+                          - 5
+                        fill: dash
+    panel-43:
+      kind: Panel
+      spec:
+        id: 43
+        title: Allocation and release frequency
+        description: >-
+          Tracked allocations and frees per second. A resize counts as a free
+          and an allocation when both blocks are tracked. Sampling can select
+          either side independently, so sampled counts are estimates. A bucket
+          without measured time shows no value.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          allocations_per_second AS "Allocations",
+                          frees_per_second AS "Frees"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [0],
+                              scope = 'Total'
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: ops
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides:
+                - matcher:
+                    id: byName
+                    options: Frees
+                  properties:
+                    - id: custom.lineStyle
+                      value:
+                        dash:
+                          - 7
+                          - 5
+                        fill: dash
+    panel-44:
+      kind: Panel
+      spec:
+        id: 44
+        title: Live memory growth rate
+        description: >-
+          Signed change in live bytes per second. The trailing series uses up to
+          five observed buckets weighted by elapsed time. Positive values
+          indicate growth. Net growth shows no value in a bucket without
+          measured time.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          net_allocated_per_second AS "Net growth",
+                          smoothed_growth AS "Trailing 5 buckets"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [0],
+                              scope = 'Total'
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: Bps
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-45:
+      kind: Panel
+      spec:
+        id: 45
+        title: Mean allocation size
+        description: >-
+          Live bytes per live allocation at bucket close and allocated bytes per
+          new allocation during the bucket. Each series shows zero when its
+          allocation count is zero.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          mean_live_size AS "Live",
+                          mean_new_size AS "New"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [0],
+                              scope = 'Total'
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-47:
+      kind: Panel
+      spec:
+        id: 47
+        title: Allocated bytes by stack
+        description: >-
+          Bytes requested by each allocation stack between the first and last
+          visible snapshots, including bytes freed during the interval.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'total_size',
+                                diff_sign = 1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-48:
+      kind: Panel
+      spec:
+        id: 48
+        title: Freed bytes by allocation stack
+        description: >-
+          Releases between the first and last visible snapshots, attributed to
+          the original allocation stack. The free call site is unavailable.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          *
+                        FROM profiling.released_by_stack(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            live_type = 'released_size'
+                        )
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-49:
+      kind: Panel
+      spec:
+        id: 49
+        title: Allocation count by stack
+        description: >-
+          Number of new allocations per stack between the first and last visible
+          snapshots, including allocations freed during the interval.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'total_count',
+                                diff_sign = 1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: short
+              overrides: []
+    panel-5:
+      kind: Panel
+      spec:
+        id: 5
+        title: Functions at peak live bytes (all time)
+        description: >-
+          Function balances at the highest recorded live byte count across the
+          whole capture. The last snapshot wins ties. Total includes callees.
+          Self counts direct allocations only.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        aggregates: []
+                        columns:
+                          - alias: total_value
+                            custom: false
+                            name: total_value
+                            type: Int64
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                          - condition: AND
+                            filterType: custom
+                            key: process_id
+                            label: process_id
+                            operator: '='
+                            type: Int32
+                            value: 0
+                        groupBy: []
+                        limit: 1000
+                        meta: {}
+                        mode: aggregate
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: timeseries
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          aggregates: []
+                          columns:
+                            - alias: total_value
+                              custom: false
+                              name: total_value
+                              type: Int64
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                            - condition: AND
+                              filterType: custom
+                              key: process_id
+                              label: process_id
+                              operator: '='
+                              type: Int32
+                              value: 0
+                          groupBy: []
+                          limit: 1000
+                          meta: {}
+                          mode: aggregate
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: timeseries
+                      pluginVersion: 4.12.0
+                      queryType: table
+                      rawSql: |-
+                        WITH (
+                            SELECT
+                                argMaxMerge(peak_sequence)
+                            FROM
+                                profiling.memory_peaks
+                            WHERE
+                                process_id = ${process_id}
+                                AND value_type = 'active_size'
+                        ) as peak
+                        SELECT
+                            total_value,
+                            self_value,
+                            coalesce(nullIf(label, ''), '#' || toString(label_id)) as label,
+                            ifNull(library, '') as library,
+                            ifNull(location, '') as location
+                        FROM (
+                            SELECT
+                                label_id,
+                                argMax(self_value, snapshot_sequence) as self_value,
+                                argMax(total_value, snapshot_sequence) as total_value
+                            FROM
+                                profiling.timeseries
+                            WHERE
+                                process_id = ${process_id}
+                                AND value_type = 'active_size'
+                                AND snapshot_sequence <= peak
+                            GROUP BY (label_id)
+                        ) as diffs
+                        LEFT JOIN (
+                            SELECT
+                                label_id,
+                                label,
+                                library,
+                                location
+                            FROM
+                                localized_name
+                            WHERE
+                                process_id = ${process_id}
+                            LIMIT 1 BY label_id
+                        ) as names
+                        ON diffs.label_id == names.label_id
+                        ORDER BY total_value DESC, label_id;
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: table
+          version: 13.3.3
+          spec:
+            options:
+              cellHeight: sm
+              enablePagination: true
+              showHeader: true
+              sortBy:
+                - desc: true
+                  displayName: total_value
+              zebraStriping: false
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: thresholds
+                custom:
+                  align: right
+                  cellOptions:
+                    type: auto
+                  filterable: true
+                  footer:
+                    reducers: []
+                  inspect: false
+                  wrapHeaderText: false
+                  wrapText: false
+              overrides: []
+    panel-50:
+      kind: Panel
+      spec:
+        id: 50
+        title: Frees by allocation stack
+        description: >-
+          Number of frees between the first and last visible snapshots, grouped
+          by the original allocation stack. The free call site is unavailable.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          *
+                        FROM
+                          profiling.released_by_stack(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            live_type = 'released_count'
+                        )
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: short
+              overrides: []
+    panel-52:
+      kind: Panel
+      spec:
+        id: 52
+        title: Function balances and allocation activity
+        description: >-
+          Start and End are live bytes at the first and last visible snapshots.
+          Growth is their difference. Growth rate divides it by elapsed seconds.
+          Self change covers direct allocations only. Inclusive values overlap.
+          Shows up to 100 functions by the selected ranking.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        WITH
+                            multiIf(
+                              ${rank_by:sqlstring} = 'Live bytes', end_bytes,
+                              ${rank_by:sqlstring} = 'Allocated bytes', allocated,
+                              ${rank_by:sqlstring} = 'Allocations', allocations,
+                              growth
+                            ) AS score
+                        SELECT
+                            coalesce(nullIf(n.label, ''), concat('#', toString(label_id))) AS "Function",
+                            start_bytes AS "Start",
+                            end_bytes AS "End",
+                            growth AS "Growth",
+                            growth_rate AS "Growth rate",
+                            self_growth AS "Self change",
+                            live_count_delta AS "Delta live count",
+                            allocated AS "Allocated",
+                            allocations AS "Allocations",
+                            n.library AS "Library",
+                            n.location AS "Location"
+                        FROM
+                          profiling.function_growth(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms
+                          ) AS stats
+                        LEFT JOIN (
+                            SELECT
+                              label_id,
+                              label,
+                              library,
+                              location
+                            FROM
+                              profiling.localized_name
+                            WHERE
+                              process_id = ${process_id}
+                            LIMIT 1 BY label_id
+                        ) AS n USING (label_id) WHERE
+                          growth != 0
+                          OR self_growth != 0
+                          OR allocated != 0
+                          OR allocations != 0
+                          OR live_count_delta != 0
+                          OR end_bytes > 0
+                        ORDER BY score DESC, label_id LIMIT 100
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: table
+          version: 13.3.3
+          spec:
+            options:
+              cellHeight: sm
+              enablePagination: true
+              showHeader: true
+              sortBy:
+                - desc: true
+                  displayName: Growth
+              zebraStriping: false
+            fieldConfig:
+              defaults:
+                unit: none
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                noValue: —
+                custom:
+                  align: auto
+                  cellOptions:
+                    type: auto
+                  filterable: false
+                  footer:
+                    reducers: []
+                  inspect: false
+                  wrapHeaderText: true
+              overrides:
+                - matcher:
+                    id: byName
+                    options: Start
+                  properties:
+                    - id: unit
+                      value: bytes
+                - matcher:
+                    id: byName
+                    options: End
+                  properties:
+                    - id: unit
+                      value: bytes
+                - matcher:
+                    id: byName
+                    options: Growth
+                  properties:
+                    - id: unit
+                      value: bytes
+                - matcher:
+                    id: byName
+                    options: Self change
+                  properties:
+                    - id: unit
+                      value: bytes
+                - matcher:
+                    id: byName
+                    options: Allocated
+                  properties:
+                    - id: unit
+                      value: bytes
+                - matcher:
+                    id: byName
+                    options: Growth rate
+                  properties:
+                    - id: unit
+                      value: Bps
+                - matcher:
+                    id: byName
+                    options: Delta live count
+                  properties:
+                    - id: unit
+                      value: short
+                - matcher:
+                    id: byName
+                    options: Allocations
+                  properties:
+                    - id: unit
+                      value: short
+    panel-53:
+      kind: Panel
+      spec:
+        id: 53
+        title: Live bytes for up to 10 top-ranked functions
+        description: >-
+          Up to ten functions with a positive score in the selected ranking.
+          Each point is the highest live byte count in that bucket, including
+          callees. A high-volume allocator can have a flat live balance.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        WITH
+                          (
+                            SELECT
+                              groupArray(label_id)
+                            FROM (
+                                WITH
+                                    multiIf(
+                                      ${rank_by:sqlstring} = 'Live bytes', end_bytes,
+                                      ${rank_by:sqlstring} = 'Allocated bytes', allocated,
+                                      ${rank_by:sqlstring} = 'Allocations', allocations,
+                                      growth
+                                    ) AS score
+                                SELECT
+                                  label_id
+                                FROM
+                                  profiling.function_growth(
+                                      process_id = ${process_id},
+                                      from_time = $__fromTime_ms,
+                                      to_time = $__toTime_ms
+                                  )
+                                WHERE score > 0
+                                ORDER BY score DESC, label_id
+                                LIMIT 10
+                            )
+                          ) AS selected
+                        SELECT
+                          *
+                        FROM
+                          profiling.timeseries_view(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            interval_ms = $__interval_ms,
+                            value_type = 'active_size',
+                            labels = selected
+                        )
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: true
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-55:
+      kind: Panel
+      spec:
+        id: 55
+        title: Live bytes by stack
+        description: >-
+          Live requested bytes by allocation stack at the last snapshot at or
+          before the selected end time. The start time is ignored. Memory still
+          live at capture end is not proof of a leak.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_size',
+                                diff_sign = 1,
+                                pass_all = True,
+                                from_time = '1970-01-01',
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-56:
+      kind: Panel
+      spec:
+        id: 56
+        title: Live allocations by stack
+        description: >-
+          Live allocation count by stack at the last snapshot at or before the
+          selected end time. The start time is ignored. An allocation still live
+          at capture end is not proof of a leak.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_count',
+                                diff_sign = 1,
+                                pass_all = True,
+                                from_time = '1970-01-01',
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: short
+              overrides: []
+    panel-58:
+      kind: Panel
+      spec:
+        id: 58
+        title: Application and profiler allocations
+        description: >-
+          Live requested bytes at bucket close. The profiler series covers the
+          tracked MemHawk subtree. Other tracked allocations appear in the
+          application series.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          state.1 AS "Application",
+                          state.2 AS "MemHawk"
+                        FROM
+                          profiling.tracked_overhead(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-59:
+      kind: Panel
+      spec:
+        id: 59
+        title: Allocation metadata and alignment
+        description: >-
+          Sum of offsets from allocation bases to user data for live allocations
+          at bucket close. Covers metadata and alignment padding. Excludes
+          allocator fragmentation, retained pages and other profiler costs.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          state.3 AS "Overhead bytes"
+                        FROM
+                          profiling.tracked_overhead(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-60:
+      kind: Panel
+      spec:
+        id: 60
+        title: Offset share of requested bytes
+        description: >-
+          Live offset bytes divided by live requested bytes at bucket close. The
+          percentage can exceed 100% for small allocations. A zero denominator
+          displays as zero.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          time,
+                          state.4 AS "Overhead percent"
+                        FROM
+                          profiling.tracked_overhead(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms
+                          )
+                        ORDER BY time
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: percentunit
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-61:
+      kind: Panel
+      spec:
+        id: 61
+        title: Tracking mode
+        description: >-
+          A recorded sampling interval of zero displays as Exact. A positive
+          interval gives the average number of bytes between samples. Sampled
+          captures estimate bytes and counts.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-postgresql-datasource
+                    version: v0
+                    spec:
+                      editorMode: code
+                      format: table
+                      rawQuery: true
+                      rawSql: |-
+                        SELECT CASE
+                            WHEN sampling_interval_bytes IS NULL THEN 'Unknown'
+                            WHEN sampling_interval_bytes = 0 THEN 'Exact'
+                            ELSE 'Sampled every ' || sampling_interval_bytes || ' B on average'
+                        END AS "Mode" FROM
+                          profiling.processes
+                        WHERE
+                          process_id = ${process_id}
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: stat
+          version: 13.3.3
+          spec:
+            options:
+              colorMode: none
+              graphMode: none
+              justifyMode: center
+              orientation: horizontal
+              percentChangeColorMode: standard
+              reduceOptions:
+                calcs:
+                  - lastNotNull
+                fields: /^Mode$/
+                values: false
+              showPercentChange: false
+              textMode: value
+              wideLayout: true
+            fieldConfig:
+              defaults:
+                unit: string
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: fixed
+                  fixedColor: text
+                noValue: —
+              overrides: []
+    panel-62:
+      kind: Panel
+      spec:
+        id: 62
+        title: Select functions
+        description: >-
+          Select functions for all five activity charts. The live byte and count
+          charts share this selection. Use Function allocation scope to include
+          callees or show direct allocations only.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: datasource
+                    version: v0
+                    spec: {}
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: volkovlabs-variable-panel
+          version: 5.2.0
+          spec:
+            options:
+              alertCustomMessage: ''
+              alwaysVisibleFilter: true
+              autoScroll: true
+              browserTabNamePattern: ''
+              collapsedByDefault: false
+              customValue: false
+              displayMode: table
+              emptyValue: false
+              favorites:
+                enabled: true
+                storage: browser
+              filter: true
+              groupSelection: false
+              header: true
+              isMinimizeForTable: false
+              isMinimizeViewShowCustomIcon: false
+              isPinTabsEnabled: false
+              isUseLocalTime: false
+              minimizeOutputFormat: text
+              minimizeViewCustomIcon: ''
+              minimizeViewNativeIcon: gf-movepane-right
+              padding: 10
+              persistent: false
+              requestLatency: low
+              saveSelectedGroup: false
+              saveSelectedGroupKey: ''
+              selectedValues:
+                showSelected: true
+              showGroupTotal: false
+              showLabel: false
+              showName: false
+              showResetButton: false
+              showTotal: true
+              statusSort: true
+              tableViewPosition: normal
+              tabsInOrder: true
+              toolbarMode: tabs
+              variable: possible_functions
+              wordBreak: normal
+            fieldConfig:
+              defaults:
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                custom:
+                  thresholdsStyle:
+                    mode: color
+                    thresholds: []
+              overrides: []
+    panel-63:
+      kind: Panel
+      spec:
+        id: 63
+        title: Allocations and releases per second by function
+        description: >-
+          New allocations divided by measured seconds. Idle intervals show zero.
+          Inclusive includes callees and can overlap. Self counts direct
+          allocations only. Sampled captures give estimates.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      pluginVersion: 4.26.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            label,
+                            time,
+                            allocations_per_second AS "Allocations",
+                            frees_per_second AS "Frees"
+                        FROM profiling.function_activity(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            interval_ms = $__interval_ms,
+                            labels = [${possible_functions:raw}],
+                            scope = ${allocation_scope:sqlstring}
+                        )
+                        ORDER BY label, time
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: false
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: ops
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides:
+                - matcher:
+                    id: byRegexp
+                    scope: series
+                    options: /.*Frees/
+                  properties:
+                    - id: custom.lineStyle
+                      value:
+                        dash:
+                          - 7
+                          - 5
+                        fill: dash
+    panel-64:
+      kind: Panel
+      spec:
+        id: 64
+        title: Allocated and released bytes per second by function
+        description: >-
+          Bytes requested per second, including allocations already freed.
+          Inclusive includes callees and can overlap. Self counts direct
+          allocations only. Sampled captures give estimates.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      pluginVersion: 4.26.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          label,
+                          time,
+                          allocated_per_second AS "Allocated",
+                          freed_per_second AS "Freed"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [${possible_functions:raw}],
+                              scope = ${allocation_scope:sqlstring}
+                          )
+                        ORDER BY label, time
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: false
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: Bps
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                  seriesBy: max
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.9
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineStyle:
+                    fill: solid
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: always
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides:
+                - matcher:
+                    id: byRegexp
+                    scope: series
+                    options: /.*Freed/
+                  properties:
+                    - id: custom.lineStyle
+                      value:
+                        dash:
+                          - 7
+                          - 5
+                        fill: dash
+    panel-65:
+      kind: Panel
+      spec:
+        id: 65
+        title: Mean allocation size by function
+        description: >-
+          New bytes divided by new allocations in each bucket. Buckets with no
+          new allocations show zero. Inclusive includes callees and can overlap.
+          Self counts direct allocations only. Sampled captures give estimates.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      pluginVersion: 4.26.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          label,
+                          time,
+                          mean_new_size AS "New size",
+                          mean_live_size AS "Live size"
+                        FROM
+                          profiling.function_activity(
+                              process_id = ${process_id},
+                              from_time = $__fromTime_ms,
+                              to_time = $__toTime_ms,
+                              interval_ms = $__interval_ms,
+                              labels = [${possible_functions:raw}],
+                              scope = ${allocation_scope:sqlstring}
+                          )
+                        ORDER BY label, time
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: false
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: bytes
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides:
+                - matcher:
+                    id: byRegexp
+                    scope: series
+                    options: /.*Live size/
+                  properties:
+                    - id: custom.lineStyle
+                      value:
+                        dash:
+                          - 7
+                          - 5
+                        fill: dash
+    panel-66:
+      kind: Panel
+      spec:
+        id: 66
+        title: Capture data
+        description: >-
+          Rows and estimated uncompressed data size for the selected process
+          across the whole capture. Stack traces and labels are stored in
+          stacktraces and localized_name. Sizes use ClickHouse byteSize and
+          exclude disk compression, indexes and other storage overhead.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      pluginVersion: 4.25.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          source AS "Table",
+                          n AS "Rows",
+                          bytes AS "Data size"
+                        FROM (
+                            SELECT
+                              1 AS pos,
+                              'stacktraces' AS source,
+                              count() AS n,
+                              sum(byteSize(*)) AS bytes
+                            FROM
+                              profiling.stacktraces
+                            WHERE
+                              process_id = ${process_id}
+
+                            UNION ALL
+
+                            SELECT
+                              2,
+                              'localized_name',
+                              count(),
+                              sum(byteSize(*))
+                            FROM
+                              profiling.localized_name
+                            WHERE
+                              process_id = ${process_id}
+
+                            UNION ALL
+
+                            -- Fixed-width rows. Derive their size from the schema and read only process_id.
+                            SELECT
+                              3,
+                              'timeseries',
+                              count(),
+                              count() * byteSize(defaultValueOfArgumentType(tuple(*)))
+                            FROM
+                              profiling.timeseries
+                            WHERE
+                              process_id = ${process_id}
+
+                            UNION ALL
+
+                            SELECT
+                              4,
+                              'raw_data',
+                              count(),
+                              count() * byteSize(defaultValueOfArgumentType(tuple(*)))
+                            FROM
+                              profiling.raw_data
+                            WHERE
+                              process_id = ${process_id}
+                        )
+                        ORDER BY pos
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: table
+          version: 13.3.3
+          spec:
+            options:
+              cellHeight: sm
+              enablePagination: false
+              showHeader: true
+              zebraStriping: false
+            fieldConfig:
+              defaults:
+                unit: none
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                custom:
+                  align: auto
+                  cellOptions:
+                    type: auto
+                  footer:
+                    reducers: []
+                  inspect: false
+                  minWidth: 165
+              overrides:
+                - matcher:
+                    id: byName
+                    options: Table
+                  properties:
+                    - id: custom.width
+                      value: 132
+                - matcher:
+                    id: byName
+                    options: Rows
+                  properties:
+                    - id: custom.width
+                      value: 115
+                    - id: unit
+                      value: locale
+                    - id: decimals
+                      value: 0
+                - matcher:
+                    id: byName
+                    options: Data size
+                  properties:
+                    - id: unit
+                      value: bytes
+                    - id: min
+                      value: 0
+                    - id: color
+                      value:
+                        fixedColor: blue
+                        mode: fixed
+                    - id: custom.cellOptions
+                      value:
+                        mode: basic
+                        type: gauge
+                        valueDisplayMode: text
+    panel-67:
+      kind: Panel
+      spec:
+        id: 67
+        title: Net change in live allocations per second by function
+        description: >-
+          New allocations minus frees per second. Positive values mean more live
+          allocations. Negative values mean fewer. Inclusive includes callees
+          and can overlap. Self counts direct allocations only. Sampled captures
+          give estimates.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          label,
+                          time,
+                          net_allocations_per_second AS value
+                        FROM
+                          profiling.function_activity(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            interval_ms = $__interval_ms,
+                            labels = [${possible_functions:raw}],
+                            scope = ${allocation_scope:sqlstring}
+                          )
+                        ORDER BY label, time
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: true
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: ops
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: true
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-68:
+      kind: Panel
+      spec:
+        id: 68
+        title: Net change in live bytes per second by function
+        description: >-
+          Bytes allocated minus bytes released per second. Positive values mean
+          the live balance grew. Negative values mean it shrank. Inclusive
+          includes callees and can overlap. Self counts direct allocations only.
+          Sampled captures give estimates.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                          label,
+                          time,
+                          net_allocated_per_second AS value
+                        FROM
+                          profiling.function_activity(
+                            process_id = ${process_id},
+                            from_time = $__fromTime_ms,
+                            to_time = $__toTime_ms,
+                            interval_ms = $__interval_ms,
+                            labels = [${possible_functions:raw}],
+                            scope = ${allocation_scope:sqlstring}
+                          )
+                        ORDER BY label, time
+                  refId: A
+                  hidden: false
+            transformations:
+              - kind: Transformation
+                group: partitionByValues
+                spec:
+                  options:
+                    fields:
+                      - label
+                    keepFields: false
+                    naming:
+                      asLabels: true
+            queryOptions:
+              maxDataPoints: 500
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                displayName: ${__field.labels.label}
+                unit: Bps
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                noValue: —
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: true
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 6
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 2
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: auto
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+    panel-8:
+      kind: Panel
+      spec:
+        id: 8
+        title: Net decrease by stack (bytes)
+        description: >-
+          Decrease in live bytes for each allocation stack whose balance fell
+          between the first and last visible snapshots. Values are positive
+          magnitudes. Use Freed bytes by allocation stack to see all releases.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      editorType: sql
+                      format: 1
+                      meta:
+                        builderOptions:
+                          columns: []
+                          database: ''
+                          limit: 1000
+                          mode: list
+                          queryType: table
+                          table: ''
+                      pluginVersion: 4.14.0
+                      queryType: table
+                      rawSql: |-
+                        SELECT
+                            *
+                        FROM
+                            flamegraph_view(
+                                process_id = ${process_id},
+                                value_type = 'active_size',
+                                diff_sign = -1,
+                                pass_all = False,
+                                from_time = $__fromTime_ms,
+                                to_time = $__toTime_ms
+                            );
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: flamegraph
+          version: 13.3.3
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: bytes
+              overrides: []
+    panel-9:
+      kind: Panel
+      spec:
+        id: 9
+        title: Active allocations
+        description: >-
+          The highest number of live allocations observed in each time bucket.
+          The count and byte peaks can occur at different snapshots.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  query:
+                    kind: DataQuery
+                    group: grafana-clickhouse-datasource
+                    version: v0
+                    spec:
+                      builderOptions:
+                        aggregates: []
+                        columns:
+                          - alias: total_value
+                            custom: false
+                            name: total_value
+                            type: Int64
+                          - hint: time
+                            name: timestamp
+                            type: DateTime64(9)
+                        database: profiling
+                        filters:
+                          - condition: AND
+                            filterType: custom
+                            hint: time
+                            key: ''
+                            operator: WITH IN DASHBOARD TIME RANGE
+                            type: datetime
+                          - condition: AND
+                            filterType: custom
+                            key: process_id
+                            label: process_id
+                            operator: '='
+                            type: Int32
+                            value: 0
+                        groupBy: []
+                        limit: 1000
+                        meta: {}
+                        mode: aggregate
+                        orderBy:
+                          - default: true
+                            dir: ASC
+                            hint: time
+                            name: ''
+                        queryType: timeseries
+                        table: timeseries
+                      editorType: sql
+                      format: 0
+                      meta:
+                        builderOptions:
+                          aggregates: []
+                          columns:
+                            - alias: total_value
+                              custom: false
+                              name: total_value
+                              type: Int64
+                            - hint: time
+                              name: timestamp
+                              type: DateTime64(9)
+                          database: profiling
+                          filters:
+                            - condition: AND
+                              filterType: custom
+                              hint: time
+                              key: ''
+                              operator: WITH IN DASHBOARD TIME RANGE
+                              type: datetime
+                            - condition: AND
+                              filterType: custom
+                              key: process_id
+                              label: process_id
+                              operator: '='
+                              type: Int32
+                              value: 0
+                          groupBy: []
+                          limit: 1000
+                          meta: {}
+                          mode: aggregate
+                          orderBy:
+                            - default: true
+                              dir: ASC
+                              hint: time
+                              name: ''
+                          queryType: timeseries
+                          table: timeseries
+                      pluginVersion: 4.12.0
+                      queryType: timeseries
+                      rawSql: |-
+                        SELECT
+                            $__timeInterval_ms(timestamp) as "time",
+                            max(total_value) as active_allocations
+                        FROM
+                            "profiling"."timeseries"
+                        WHERE
+                            $__timeFilter_ms(timestamp)
+                            AND ( process_id = $process_id )
+                            AND label_id = 0
+                            AND value_type = 'active_count'
+                        GROUP BY ("time")
+                        ORDER BY "time" ASC
+                        ;
+                  refId: A
+                  hidden: false
+            transformations: []
+            queryOptions:
+              maxDataPoints: 300
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: 13.3.3
+          spec:
+            options:
+              legend:
+                calcs: []
+                displayMode: list
+                placement: bottom
+                showLegend: true
+              tooltip:
+                hideZeros: false
+                mode: multi
+                sort: none
+            fieldConfig:
+              defaults:
+                unit: short
+                thresholds:
+                  mode: absolute
+                  steps:
+                    - value: 0
+                      color: green
+                    - value: 80
+                      color: red
+                color:
+                  mode: palette-classic
+                custom:
+                  axisBorderShow: false
+                  axisCenteredZero: false
+                  axisColorMode: text
+                  axisLabel: ''
+                  axisPlacement: auto
+                  barAlignment: 0
+                  barWidthFactor: 0.6
+                  drawStyle: line
+                  fillOpacity: 0
+                  gradientMode: none
+                  hideFrom:
+                    legend: false
+                    tooltip: false
+                    viz: false
+                  insertNulls: false
+                  lineInterpolation: linear
+                  lineWidth: 1
+                  pointSize: 5
+                  scaleDistribution:
+                    type: linear
+                  showPoints: always
+                  showValues: false
+                  spanNulls: false
+                  stacking:
+                    group: A
+                    mode: none
+                  thresholdsStyle:
+                    mode: 'off'
+              overrides: []
+  layout:
+    kind: RowsLayout
+    spec:
+      rows:
+        - kind: RowsLayoutRow
+          spec:
+            title: Overview
+            collapse: false
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 9
+                      height: 3
+                      element:
+                        kind: ElementReference
+                        name: panel-16
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 9
+                      'y': 0
+                      width: 5
+                      height: 3
+                      element:
+                        kind: ElementReference
+                        name: panel-61
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 14
+                      'y': 0
+                      width: 10
+                      height: 7
+                      element:
+                        kind: ElementReference
+                        name: panel-66
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 3
+                      width: 14
+                      height: 4
+                      element:
+                        kind: ElementReference
+                        name: panel-40
+        - kind: RowsLayoutRow
+          spec:
+            title: Memory peak
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 24
+                      height: 12
+                      element:
+                        kind: ElementReference
+                        name: panel-35
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 12
+                      width: 24
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-5
+        - kind: RowsLayoutRow
+          spec:
+            title: Live memory and allocation count
+            collapse: false
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 11
+                      element:
+                        kind: ElementReference
+                        name: panel-4
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 11
+                      element:
+                        kind: ElementReference
+                        name: panel-9
+        - kind: RowsLayoutRow
+          spec:
+            title: Allocation activity
+            collapse: false
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-42
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-43
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 10
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-44
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 10
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-45
+        - kind: RowsLayoutRow
+          spec:
+            title: Inspect change in memory consumption
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 16
+                      element:
+                        kind: ElementReference
+                        name: panel-32
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 16
+                      element:
+                        kind: ElementReference
+                        name: panel-8
+        - kind: RowsLayoutRow
+          spec:
+            title: Inspect change in active allocations
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 16
+                      element:
+                        kind: ElementReference
+                        name: panel-26
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 16
+                      element:
+                        kind: ElementReference
+                        name: panel-27
+        - kind: RowsLayoutRow
+          spec:
+            title: Top functions and memory growth
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 24
+                      height: 11
+                      element:
+                        kind: ElementReference
+                        name: panel-53
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 11
+                      width: 24
+                      height: 12
+                      element:
+                        kind: ElementReference
+                        name: panel-52
+        - kind: RowsLayoutRow
+          spec:
+            title: Allocation activity by function
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-62
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-65
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 10
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-33
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 10
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-34
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 20
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-68
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 20
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-67
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 30
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-64
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 30
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-63
+        - kind: RowsLayoutRow
+          spec:
+            title: Allocation and release hot spots
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-47
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-48
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 14
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-49
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 14
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-50
+        - kind: RowsLayoutRow
+          spec:
+            title: State at selected end time
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-55
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 12
+                      height: 14
+                      element:
+                        kind: ElementReference
+                        name: panel-56
+        - kind: RowsLayoutRow
+          spec:
+            title: Cumulative allocations (all time)
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 24
+                      height: 12
+                      element:
+                        kind: ElementReference
+                        name: panel-22
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 12
+                      width: 24
+                      height: 12
+                      element:
+                        kind: ElementReference
+                        name: panel-23
+        - kind: RowsLayoutRow
+          spec:
+            title: Profiler overhead
+            collapse: true
+            layout:
+              kind: GridLayout
+              spec:
+                items:
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 0
+                      'y': 0
+                      width: 12
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-58
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 12
+                      'y': 0
+                      width: 6
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-59
+                  - kind: GridLayoutItem
+                    spec:
+                      x: 18
+                      'y': 0
+                      width: 6
+                      height: 10
+                      element:
+                        kind: ElementReference
+                        name: panel-60
+  links: []
+  liveNow: false
+  preload: false
+  tags: []
+  timeSettings:
+    timezone: browser
+    from: now-24h
+    to: now
+    autoRefresh: ''
+    autoRefreshIntervals:
+      - 5s
+      - 10s
+      - 30s
+      - 1m
+      - 5m
+      - 15m
+      - 30m
+      - 1h
+      - 2h
+      - 1d
+    hideTimepicker: false
+    fiscalYearStartMonth: 0
+  title: Main profiling dashboard
+  variables:
+    - kind: QueryVariable
+      spec:
+        name: process_name
+        current:
+          text: ''
+          value: ''
+        label: Process name
+        hide: dontHide
+        refresh: onTimeRangeChanged
+        skipUrlSync: false
+        query:
+          kind: DataQuery
+          group: grafana-postgresql-datasource
+          version: v0
+          spec:
+            __legacyStringValue: >-
+              select distinct process_name from profiling.processes order by
+              process_name;
+        regex: ''
+        regexApplyTo: value
+        sort: disabled
+        definition: >-
+          select distinct process_name from profiling.processes order by
+          process_name;
+        options: []
+        multi: false
+        includeAll: false
+        allowCustomValue: true
+    - kind: QueryVariable
+      spec:
+        name: process_id
+        current:
+          text: ''
+          value: ''
+        label: Start time and PID
+        hide: dontHide
+        refresh: onTimeRangeChanged
+        skipUrlSync: false
+        query:
+          kind: DataQuery
+          group: grafana-postgresql-datasource
+          version: v0
+          spec:
+            __legacyStringValue: |-
+              SELECT
+                  process_id AS __value,
+                  to_char(
+                    to_timestamp(start_time / 1000000000) AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD HH24:MI:SS'
+                  )
+                  || '.'
+                  || lpad(
+                      (
+                        (start_time % 1000000000) / 1000
+                      )::text, 3, '0'
+                  )
+                  || ' UTC (PID '
+                  || process_pid
+                  || ')' AS __text
+              FROM profiling.processes
+              WHERE process_name = ${process_name:sqlstring}
+              ORDER BY start_time DESC, process_id DESC
+        regex: ''
+        regexApplyTo: value
+        sort: disabled
+        definition: |-
+          SELECT
+            process_id AS __value,
+            to_char(
+              to_timestamp(start_time / 1000000000) AT TIME ZONE 'UTC',
+              'YYYY-MM-DD HH24:MI:SS'
+            )
+            || '.'
+            || lpad(
+                (
+                  (start_time % 1000000000) / 1000
+                )::text, 3, '0'
+            )
+            || ' UTC (PID '
+            || process_pid
+            || ')' AS __text
+          FROM profiling.processes
+          WHERE process_name = ${process_name:sqlstring}
+          ORDER BY start_time DESC, process_id DESC
+        options: []
+        multi: false
+        includeAll: false
+        allowCustomValue: false
+    - kind: QueryVariable
+      spec:
+        name: possible_functions
+        current:
+          text: ''
+          value: ''
+        hide: hideVariable
+        refresh: onDashboardLoad
+        skipUrlSync: false
+        query:
+          kind: DataQuery
+          group: grafana-clickhouse-datasource
+          version: v0
+          spec:
+            __legacyStringValue: |-
+              SELECT
+                  'value:' || label_id || '###text:' || label || ':' || library || ':' || location
+              FROM
+                  profiling.localized_name
+              WHERE
+                  process_id == ${process_id}
+              ORDER BY label_id ASC
+        regex: /value:(?<value>\d+)###|text:(?<text>.*)/g
+        regexApplyTo: value
+        sort: disabled
+        definition: |-
+          SELECT
+              'value:' || label_id || '###text:' || label || ':' || library || ':' || location
+          FROM
+              profiling.localized_name
+          WHERE
+              process_id == ${process_id}
+          ORDER BY label_id ASC
+        options: []
+        multi: true
+        includeAll: false
+        allowCustomValue: false
+    - kind: QueryVariable
+      spec:
+        name: process_pid
+        current:
+          text: ''
+          value: ''
+        hide: hideVariable
+        refresh: onDashboardLoad
+        skipUrlSync: false
+        query:
+          kind: DataQuery
+          group: grafana-postgresql-datasource
+          version: v0
+          spec:
+            __legacyStringValue: >-
+              select process_pid from profiling.processes where process_id =
+              '$process_id';
+        regex: ''
+        regexApplyTo: value
+        sort: disabled
+        definition: >-
+          select process_pid from profiling.processes where process_id =
+          '$process_id';
+        options: []
+        multi: false
+        includeAll: false
+        allowCustomValue: false
+    - kind: CustomVariable
+      spec:
+        name: rank_by
+        query: Growth,Live bytes,Allocated bytes,Allocations
+        current:
+          text: Growth
+          value: Growth
+        options:
+          - selected: true
+            text: Growth
+            value: Growth
+          - selected: false
+            text: Live bytes
+            value: Live bytes
+          - selected: false
+            text: Allocated bytes
+            value: Allocated bytes
+          - selected: false
+            text: Allocations
+            value: Allocations
+        multi: false
+        includeAll: false
+        label: Rank functions by
+        hide: dontHide
+        skipUrlSync: false
+        allowCustomValue: false
+        valuesFormat: csv
+    - kind: CustomVariable
+      spec:
+        name: allocation_scope
+        query: Inclusive,Self
+        current:
+          text: Inclusive
+          value: Inclusive
+        options:
+          - selected: true
+            text: Inclusive
+            value: Inclusive
+          - selected: false
+            text: Self
+            value: Self
+        multi: false
+        includeAll: false
+        label: Function allocation scope
+        hide: dontHide
+        skipUrlSync: false
+        allowCustomValue: false
+        valuesFormat: csv
+  preferences:
+    layout:
+      kind: GridLayout
+      spec:
+        items: []

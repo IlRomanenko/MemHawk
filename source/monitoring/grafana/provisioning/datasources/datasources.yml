@@ -8,13 +8,13 @@ datasources:
       defaultDatabase: profiling
       host: memhawk_clickhouse
       port: 9000
-      protocol: native 
+      protocol: native
       secure: false
       username: admin
     secureJsonData:
       password: admin
     editable: true
-  
+
   - name: Postgres
     type: grafana-postgresql-datasource
     access: proxy

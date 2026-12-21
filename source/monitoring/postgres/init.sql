@@ -6,6 +6,9 @@ CREATE TABLE IF NOT EXISTS profiling.processes
     process_pid INTEGER NOT NULL,
     process_name TEXT NOT NULL,
     start_time BigInt NOT NULL,
+    sampling_interval_bytes BIGINT NOT NULL,
+    time_zone TEXT,
+    time_zone_utc_offset_seconds BIGINT,
 
     -- for debugging purposes
     created_at TIMESTAMPTZ DEFAULT NOW()

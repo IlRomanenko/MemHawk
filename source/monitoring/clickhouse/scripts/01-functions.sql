@@ -2,26 +2,13 @@
 
 use profiling;
 
-CREATE OR REPLACE FUNCTION UserUniqueConcat AS (grid, grid_2) ->
-arraySort(
-    arrayReduce(
-        'groupUniqArray',
-        arraySort(arrayConcat(grid, grid_2))
+CREATE OR REPLACE FUNCTION ConcatLabelName AS (label, label_id, library, location) ->
+    COALESCE(
+        nullIf(label, ''),
+        '#' || toString(label_id)
     )
-);
-
-CREATE OR REPLACE FUNCTION UserGridResampling AS (grid, series_ts, series_value) ->
-arrayZip(
-    grid,
-    arrayFill(
-        x -> isNotNull(x),
-        arrayMap(
-            ts -> if(
-                has(series_ts, ts),
-                toNullable(arrayElement(series_value, indexOf(series_ts, ts))),
-                NULL
-            ),
-            grid
-        )
-    )
-);
+    || ':'
+    || ifNull(library, '')
+    || ':'
+    || ifNull(location, '')
+;
