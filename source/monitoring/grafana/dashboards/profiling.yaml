@@ -182,7 +182,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = True,
                                 from_time = '1970-01-01',
-                                to_time = '2199-01-01'
+                                to_time = '2199-01-01',
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -280,7 +281,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = True,
                                 from_time = '1970-01-01',
-                                to_time = '2199-01-01'
+                                to_time = '2199-01-01',
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -339,7 +341,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -398,7 +401,8 @@ spec:
                                 diff_sign = -1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -457,7 +461,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -796,7 +801,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = True,
                                 from_sequence = 0,
-                                to_sequence = peak
+                                to_sequence = peak,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -1547,7 +1553,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -1593,7 +1600,8 @@ spec:
                             process_id = ${process_id},
                             from_time = $__fromTime_ms,
                             to_time = $__toTime_ms,
-                            live_type = 'released_size'
+                            live_type = 'released_size',
+                            nodes_count = ${nodes_count}
                         )
                   refId: A
                   hidden: false
@@ -1642,7 +1650,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -1689,7 +1698,8 @@ spec:
                             process_id = ${process_id},
                             from_time = $__fromTime_ms,
                             to_time = $__toTime_ms,
-                            live_type = 'released_count'
+                            live_type = 'released_count',
+                            nodes_count = ${nodes_count}
                         )
                   refId: A
                   hidden: false
@@ -2029,7 +2039,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = True,
                                 from_time = '1970-01-01',
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -2079,7 +2090,8 @@ spec:
                                 diff_sign = 1,
                                 pass_all = True,
                                 from_time = '1970-01-01',
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -3340,7 +3352,8 @@ spec:
                                 diff_sign = -1,
                                 pass_all = False,
                                 from_time = $__fromTime_ms,
-                                to_time = $__toTime_ms
+                                to_time = $__toTime_ms,
+                                nodes_count = ${nodes_count}
                             );
                   refId: A
                   hidden: false
@@ -4173,6 +4186,33 @@ spec:
         multi: false
         includeAll: false
         label: Function allocation scope
+        hide: dontHide
+        skipUrlSync: false
+        allowCustomValue: false
+        valuesFormat: csv
+    - kind: CustomVariable
+      spec:
+        name: nodes_count
+        query: 500,1000,2500,5000
+        current:
+          text: '1000'
+          value: '1000'
+        options:
+          - selected: false
+            text: '500'
+            value: '500'
+          - selected: true
+            text: '1000'
+            value: '1000'
+          - selected: false
+            text: '2500'
+            value: '2500'
+          - selected: false
+            text: '5000'
+            value: '5000'
+        multi: false
+        includeAll: false
+        label: Flamegraph nodes count
         hide: dontHide
         skipUrlSync: false
         allowCustomValue: false

@@ -6,6 +6,7 @@ use profiling;
 -- Params:
 -- process_id:Int32, live_type:String,
 -- from_time:DateTime64(9), to_time:DateTime64(9)
+-- nodes_count:UInt32
 CREATE OR REPLACE VIEW released_by_stack AS
 WITH
     (
@@ -18,7 +19,7 @@ SELECT
     total_value as value
 FROM
     executable(
-        'flamegraph',
+        concat('flamegraph ', toString({nodes_count:UInt32})),
         TabSeparated,
         'order_id UInt32, label_id UInt32, level UInt32, total_value Int64, self_value Int64',
         (

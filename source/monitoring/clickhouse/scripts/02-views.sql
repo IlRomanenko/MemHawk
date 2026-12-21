@@ -7,6 +7,7 @@ use profiling;
 -- process_id:Int32, value_type:String,
 -- from_sequence:UInt64, to_sequence:UInt64,
 -- diff_sign:Int32, pass_all:Boolean
+-- nodes_count:UInt32
 CREATE OR REPLACE VIEW flamegraph_by_sequence AS
 SELECT
     ConcatLabelName(label, label_id, library, location) as label,
@@ -15,7 +16,7 @@ SELECT
     total_value as value
 FROM
     executable(
-        'flamegraph',
+        concat('flamegraph ', toString({nodes_count:UInt32})),
         TabSeparated,
         'order_id UInt32, label_id UInt32, level UInt32, total_value Int64, self_value Int64',
         (
@@ -100,6 +101,7 @@ WHERE
 -- process_id:Int32, value_type:String,
 -- from_time:DateTime64(9), to_time:DateTime64(9),
 -- diff_sign:Int32, pass_all:Boolean
+-- nodes_count:UInt32
 CREATE OR REPLACE VIEW flamegraph_view AS
 WITH
     (
@@ -121,7 +123,8 @@ FROM profiling.flamegraph_by_sequence(
     from_sequence = tupleElement(bounds, 'min_sequence'),
     to_sequence = tupleElement(bounds, 'max_sequence'),
     diff_sign = {diff_sign:Int32},
-    pass_all = {pass_all:Boolean}
+    pass_all = {pass_all:Boolean},
+    nodes_count = {nodes_count:UInt32}
 );
 
 -- Params:
