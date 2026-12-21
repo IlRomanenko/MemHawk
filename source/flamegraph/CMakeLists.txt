@@ -7,19 +7,28 @@ set(SOURCES_IMPL ${SOURCES})
 
 add_executable(${PROJECT_NAME} ${HEADERS_IMPL} ${SOURCES_IMPL})
 
-# link flamegrpah binary statically with all it's dependencies
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
     absl::flat_hash_map
-    -Wl,--whole-archive
-    $<TARGET_FILE:absl::base>
-    -Wl,--no-whole-archive
 )
 
-target_link_options(${PROJECT_NAME}
-    PRIVATE
-    -static
-)
+# link flamegrpah binary statically with all it's dependencies.
+# The sanitizers cannot link a static executable: under them the helper stays dynamic.
+if(NOT ASAN AND NOT TSAN AND NOT UBSAN)
+    target_link_libraries(${PROJECT_NAME}
+        PRIVATE
+        -Wl,--whole-archive
+        $<TARGET_FILE:absl::base>
+        -Wl,--no-whole-archive
+    )
+
+    target_link_options(${PROJECT_NAME}
+        PRIVATE
+        -static
+    )
+else()
+    message(NOTICE "Link flamegraph dynamically under sanitizers")
+endif()
 
 install(TARGETS ${PROJECT_NAME}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/memhawk/monitoring/clickhouse/udfs
