@@ -19,6 +19,7 @@ if(NOT ASAN AND NOT TSAN AND NOT UBSAN)
         PRIVATE
         -Wl,--whole-archive
         $<TARGET_FILE:absl::base>
+        pthread
         -Wl,--no-whole-archive
     )
 
