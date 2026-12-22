@@ -79,7 +79,7 @@ strip --strip-all ./bench_allocs -o stripped
 #### Step 2: Run the profiler
 
 ```bash
-LD_PRELOAD=./libmemhawk.so ./stripped
+MEMHAWK_OPTS=memhawk.writers.text_writer.enabled=true LD_PRELOAD=./libmemhawk.so ./stripped
 ```
 
 In stacktraces.log, you will see unresolved addresses:

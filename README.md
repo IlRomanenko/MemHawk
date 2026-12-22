@@ -5,11 +5,15 @@
 [![Asan](https://img.shields.io/github/actions/workflow/status/IlRomanenko/MemHawk/sanitizers-asan.yaml?label=Asan&style=flat-square)](https://github.com/IlRomanenko/MemHawk/actions)
 [![Tsan](https://img.shields.io/github/actions/workflow/status/IlRomanenko/MemHawk/sanitizers-tsan.yaml?label=Tsan&style=flat-square)](https://github.com/IlRomanenko/MemHawk/actions)
 [![Clang-tidy](https://img.shields.io/github/actions/workflow/status/IlRomanenko/MemHawk/clang-tidy.yaml?label=Clang-tidy&style=flat-square)](https://github.com/IlRomanenko/MemHawk/actions)
+[![Rust](https://img.shields.io/github/actions/workflow/status/IlRomanenko/MemHawk/rust.yaml?label=Rust&style=flat-square)](https://github.com/IlRomanenko/MemHawk/actions)
 
 ## Overview
 
 MemHawk traces all memory allocations and summarizes them by stack traces. It helps you quickly identify the top-N memory allocation traces that are consuming the most memory — perfect for tracking down leaks in your application.
 
+## Demo
+
+![MemHawk live memory profiling](docs/memhawk-demo.webp)
 
 ## Features
 
@@ -19,8 +23,9 @@ MemHawk traces all memory allocations and summarizes them by stack traces. It he
 | **Accurate** | Exact mode tracks every allocation and free; optional byte sampling estimates allocation counts and sizes. |
 | **Smart** | Groups allocations by stack traces, not millions of individual events |
 | **Flexible** | DWARF debug info or frame pointers for stack unwinding |
-| **Self-contained** | Zero runtime deps — single `.so`, all deps are statically linked |
+| **Self-contained** | One `.so` with bundled dependencies linked statically. It uses the system's glibc, libstdc++ and libgcc_s. |
 | **Grafana integration** | Realtime monitoring with second-by-second metrics |
+| **Pprof export** | A profile for `go tool pprof`: top lists, flame graphs, source lines |
 | **Heaptrack integration** | Output compatible with heaptrack GUI **(*)** |
 
 > **(*)Note:** Heaptrack mode writes per-second samples, so allocation counts may differ from total (sizes are accurate). More info in the heaptrack section.
@@ -51,45 +56,71 @@ Each curve uses its own one-worker time.
 
 The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on jemalloc, MemHawk sampling had a shorter workload time than native jemalloc sampling (147.339 vs 164.460 ms) and a shorter capture time (158.681 vs 167.320 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
 
+## How it works
+
+MemHawk is one library, `libmemhawk.so`, and one command line tool, `symbolizer`.
+
+The library is loaded into the process with `LD_PRELOAD` or linked into it. It takes over the allocator's entry points, from `malloc` and `free` to every C++ `new` and `delete` form, and records a stack trace for each allocation (in the default exact mode). Allocations with the same stack trace are summed up into one entry, so a profile grows with the number of distinct stack traces and not with the number of allocations. Once a second (`memhawk.dumping_period`) the library appends such a summary to a profile file: zstd-compressed protobuf messages that hold addresses and no symbols.
+
+The `symbolizer` runs as a separate process. It reads the profile file, resolves the addresses to functions and source lines, and writes the result into ClickHouse for Grafana, saving its progress in PostgreSQL, or into a pprof profile. The profiled process never parses debug information.
+
 ## Quick Start
 
 ### Profiling with Grafana monitoring
 
-![Grafana image](docs/grafana_sample.png)
-
-
 #### 1. Download latest release or build memhawk locally
 
-Visit `https://github.com/IlRomanenko/MemHawk/releases/latest`, download latest artifacts. Unpack them.
+Visit `https://github.com/IlRomanenko/MemHawk/releases/latest`, download the latest artifacts and unpack them. The archive holds `memhawk/bin` (`symbolizer`), `memhawk/lib` (`libmemhawk.so`) and `memhawk/monitoring` (the Compose project).
 
-#### 2. Start containers in daemon mode
+#### 2. Start the containers in daemon mode
 
 ```bash
 docker compose -f memhawk/monitoring/docker-compose.yaml up -d
 ```
 
-#### 3. Run your application under memhawk profile
+The stack is PostgreSQL 18, ClickHouse 26.11 and Grafana 13.3.3. The Grafana image is built at the first start and downloads its plugins then; behind a proxy, set `HTTP_PROXY` and `HTTPS_PROXY` in `memhawk/monitoring/.env`. The ports are published on `127.0.0.1` only. If you change database ports or credentials in `.env`, see `symbolizer processor --help` for the matching options. Also update any changed credentials in `memhawk/monitoring/grafana/provisioning/datasources/datasources.yml`.
+
+#### 3. Run your application under the memhawk profiler
 
 ```bash
 LD_PRELOAD=./memhawk/lib/libmemhawk.so <your_application>
+# Or use sampling mode
+MEMHAWK_OPTS=sampling.enabled=1 LD_PRELOAD=./memhawk/lib/libmemhawk.so <your_application>
 ```
 
-#### 4. Load the profile file and symbolize it during(or after) application running
+Default profiling mode will be `exact` - it will track every allocation. In order to use sampling mode instead set env variable `MEMHAWK_OPTS=sampling.enabled=1`.
+
+**N.B.** `libmemhawk.so` uses the libstdc++ of the system. For a process without one, preload `libmemhawk_static_libstdcpp.so` instead.
+
+#### 4. Symbolize the profile file while the application runs (or after it)
 
 ```bash
 ./memhawk/bin/symbolizer processor -f memhawk_<process_name>_<process_pid>_protobuf.binpb --watch
 ```
 
-**N.B.** By default symbolification is done up to function level, in order to determine a specific code line, pass additional flag `with-location`, however, it can bloat the timeseries table and make such graphs unreadable.
+**N.B.** By default symbolification is done up to function level, in order to determine a specific code line, pass additional flag `--with-location`, however, it can bloat the timeseries table and make such graphs unreadable.
 
-#### 5. Inspect memory profiling
+With `--watch` the importer stops by itself after 10 seconds without new data (`--waiting-timeout`), and the next run continues where the last one stopped. `--force` imports the whole profile again. `--sysroot DIR` looks for the binaries of the profile under `DIR`, for a profile recorded in a container or on another machine.
 
-Open grafana ui: http://localhost:3000, user - `admin`, password - `admin`
+#### 5. Inspect the memory profile
 
-#### 6. Stop containers and remove data
+Open <http://localhost:3000>, user `admin`, password `admin`. Choose the process, then click **Show full capture** to jump to the range of the capture. [What the dashboard shows](docs/grafana_mode.md#the-dashboard)
+
+#### 6. Stop the containers and remove the data
 
 ```bash
 docker compose -f memhawk/monitoring/docker-compose.yaml down -v
+```
+
+### Pprof export for the highest memory consumption
+
+`symbolizer pprof` writes a pprof profile of the last snapshot at the peak live size (can be controlled with `--snapshot` option):
+
+```bash
+./memhawk/bin/symbolizer pprof \
+  -f memhawk_<process_name>_<process_pid>_protobuf.binpb \
+  -o memhawk.pprof.gz
+go tool pprof -http=:8080 memhawk.pprof.gz
 ```
 
 ## MemHawk formats
@@ -99,14 +130,19 @@ There are several possible outputs of MemHawk library. Read more about them in t
 * [Grafana integration](docs/grafana_mode.md)
 * [Heaptrack integration](docs/heaptrack_mode.md)
 * [Text mode](docs/text_mode.md)
+* [Pprof export for the highest memory consumption](#pprof-export-for-the-highest-memory-consumption)
 
 ## Building MemHawk
 
 ### Prerequisites
 
-* A C++ compiler with C++20 support
-* Rust 2024 edition
-* CMake 3.25 or newer.
+* Clang with C++20 support: the presets select `clang` and `clang++`
+* A C++ standard library with `std::chrono::get_tzdb` support (libstdc++ 13.1 or newer)
+* Ninja
+* CMake 3.26 or newer
+* Git: CMake fetches the third-party libraries
+* GNU Make, Autoconf, Automake and Libtool: libunwind is built with them
+* Rust 1.94 or newer
 
 ### Building
 
@@ -120,6 +156,8 @@ cmake -B build --preset Release -DCMAKE_INSTALL_PREFIX=./artifacts
 cmake --build build --parallel $(nproc)
 cmake --install build
 ```
+
+The library takes the glibc of the system it is built on and does not load on an older one. The `Dockerfile` in the root of the repository builds the same artifacts on Ubuntu 18.04, for binaries that have to run on older distributions too.
 
 ### Running the integration tests
 
@@ -174,6 +212,14 @@ MEMHAWK_OPTS=help=1 LD_PRELOAD=./libmemhawk.so date
 MEMHAWK_OPTS="logging.log_dir=/tmp:memhawk.dumping_period=5000" \
   LD_PRELOAD=./libmemhawk.so ./your_application
 ```
+
+## Known limits
+
+* Linux only. `LD_PRELOAD` has no effect on statically linked binaries and is often disabled for setuid binaries; see [Integration](#integration).
+* A child that forks without `exec` gets no profile of its own.
+* The library writes a summary once per `memhawk.dumping_period`, one second by default. A process killed with `SIGKILL` loses what was allocated after its last summary.
+* The sampled mode estimates counts and sizes. The heaptrack mode writes per-second samples.
+* Two integration tests are registered as known defects: a stack trace loses the frame of a plugin that was unloaded, and a double free can end with `SIGSEGV` where glibc ends with `SIGABRT`. [Known defects](tests/integration/memhawk/README.md#known-defects)
 
 ## License
 
