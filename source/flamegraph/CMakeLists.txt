@@ -26,6 +26,11 @@ if(NOT ASAN AND NOT TSAN AND NOT UBSAN)
         PRIVATE
         -static
     )
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+        SKIP_INSTALL_RPATH TRUE
+        INSTALL_RPATH ""
+        INSTALL_RPATH_USE_LINK_PATH FALSE
+    )
 else()
     message(NOTICE "Link flamegraph dynamically under sanitizers")
 endif()

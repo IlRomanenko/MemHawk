@@ -7,15 +7,15 @@ RUN apt-get update -y
 RUN apt-get install -y \
     git ccache \
     libtool autoconf unzip wget \
-    software-properties-common lsb-release \ 
+    software-properties-common lsb-release \
     curl ninja-build
 
-# Install gcc-11
+# Install gcc-14
 RUN add-apt-repository ppa:ubuntu-toolchain-r/test && apt update
-RUN apt install -y gcc-11 g++-11
+RUN apt install -y gcc-14 g++-14
 
-RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-11 100 && \
-    update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-11 100
+RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 && \
+    update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
 
 # Install clang-18
 RUN wget -qO- https://apt.llvm.org/llvm.sh | bash -s 18
@@ -44,5 +44,5 @@ COPY . .
 RUN cmake -B build --preset Release -DCMAKE_INSTALL_PREFIX=/artifacts
 # Build libunwind and xxhash manually, otherwise memhawk will fail to build on old ubuntu version
 RUN cmake --build build --parallel $(nproc) -t libunwind_src -t xxhash_src
-RUN cmake --build build --parallel $(nproc) -t memhawk_all && \
-    cmake --build build -t install
+RUN cmake --build build --parallel $(nproc) -t memhawk_all
+RUN cmake --build build -t install
