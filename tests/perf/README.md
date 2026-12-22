@@ -23,7 +23,7 @@ BYTEHOUND_LIB=/path/to/libbytehound.so \
 tests/perf/run_all.sh --manifest tests/perf/sampling-comparison.json \
   --output out/perf/comparison --runs 20 --warmups 3 --seed 20261128 \
   --sampling-interval-bytes 524288 \
-  --mode memhawk-exact --mode memhawk-sampled --mode memhawk-exact-jemalloc --mode memhawk-sampled-jemalloc \
+  --mode memhawk-exact --mode memhawk-sampled --mode memhawk-exact-tcmalloc --mode memhawk-sampled-tcmalloc \
   --mode heaptrack --mode bytehound \
   --mode tcmalloc --mode tcmalloc-off --mode jemalloc-sampled --mode jemalloc-off
 ```
@@ -31,8 +31,8 @@ tests/perf/run_all.sh --manifest tests/perf/sampling-comparison.json \
 - Use a fresh output directory. It contains the resolved manifest, one JSON record per run, stdout and stderr logs, and a Markdown summary.
 - By default, the runner removes regular native capture files after each run, including warmups and partial captures from failed runs. Run records retain capture sizes and file counts for successful runs. Pass `--save-captures` to keep the files for inspection or profile verification.
 - Without `--mode`, the runner lists unavailable modes and runs the available ones. A mode selected explicitly fails setup if its dependency is missing. Use `JEMALLOC_LIB`, `TCMALLOC_LIB`, `BYTEHOUND_LIB`, or `HEAPTRACK_LIB` to select a library. Set `HEAPTRACK` to select a matching Heaptrack CLI.
-- Set `--sampling-interval-bytes` to choose the average sampling interval (default 524288). Use a power of two when comparing with jemalloc. Native jemalloc runs use cumulative raw samples and a stack limit of 32. MemHawk writes weighted estimates using the existing protobuf fields.
-- The two `-jemalloc` MemHawk modes preload MemHawk first, jemalloc second and set `MALLOC_CONF=prof:false`. An untimed loader probe verifies the four allocator bindings and saves its log under `preflight/`. Each workload also checks the first malloc provider. Use `--manifest tests/perf/sampling-comparison.json` for the bounded six-thread sweep and two single-thread workload controls.
+- Set `--sampling-interval-bytes` to choose the average sampling interval (default 524288). Use a power of two when comparing with jemalloc. Native jemalloc runs use cumulative raw samples and a stack limit of 32. MemHawk writes weighted estimates using the existing protobuf fields. `jemalloc-sampled` needs jemalloc 5.4.0 or newer: older versions do not know `prof_bt_max` and abort, because the runner sets `abort_conf:true`.
+- The two `-tcmalloc` MemHawk modes preload MemHawk first, tcmalloc second, and leave `HEAPPROFILE` unset, so its heap profiler stays off. An untimed loader probe verifies the four allocator bindings and saves its log under `preflight/`. Each workload also checks the first malloc provider. Use `--manifest tests/perf/sampling-comparison.json` for the bounded four-thread sweep and two single-thread workload controls.
 - Use `--manifest` to adjust the workloads or replay the cases from a versioned saved manifest. Each case gives a benchmark name and integer environment settings. Set `--runs N` to choose the number of measured runs per case and mode. The default is 20, with three additional warmups controlled by `--warmups`. The original `--repeats N` spelling is an alias. Use `--warmups 0 --runs 1` with a short manifest for a smoke run.
 - Run with the CPU affinity you intend to measure. The published host used the `performance` governor and energy-performance preference. Check the manifest for recorded settings. Reserve capture space before running the event profilers.
 
@@ -80,7 +80,7 @@ python3 -B tests/perf/print_data.py out/perf/comparison > out/perf/comparison/re
 
 Pass `--capture-output CASE` to print just the Markdown capture table for a case such as `mixed-4`.
 
-The default mixed cases hold total allocations, requested bytes, and aggregate live-set capacity fixed as the worker count increases from one to six. Set `scale_group` to group fixed-work cases in a manifest. The report compares each profiler with its own one-worker time and flags cases with unequal work. Install the [plotting dependency](requirements.txt) in your Python environment to generate SVG charts from a completed campaign with Matplotlib.
+The default mixed cases hold total allocations, requested bytes, and aggregate live-set capacity fixed as the worker count increases from one to four. Set `scale_group` to group fixed-work cases in a manifest. The report compares each profiler with its own one-worker time and flags cases with unequal work. Install the [plotting dependency](requirements.txt) in your Python environment to generate SVG charts from a completed campaign with Matplotlib.
 
 ```sh
 python3 -m pip install -r tests/perf/requirements.txt

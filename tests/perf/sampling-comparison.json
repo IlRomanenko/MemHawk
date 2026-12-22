@@ -50,30 +50,6 @@
       }
     },
     {
-      "id": "mixed-5",
-      "benchmark": "mixed",
-      "scale_group": "mixed-fixed-work",
-      "env": {
-        "THREADS": 5,
-        "ITERS": 983040,
-        "BENCH_SEED": 1,
-        "LIVE_CAP": 768,
-        "SHARED_SCHEDULE": 1
-      }
-    },
-    {
-      "id": "mixed-6",
-      "benchmark": "mixed",
-      "scale_group": "mixed-fixed-work",
-      "env": {
-        "THREADS": 6,
-        "ITERS": 819200,
-        "BENCH_SEED": 1,
-        "LIVE_CAP": 640,
-        "SHARED_SCHEDULE": 1
-      }
-    },
-    {
       "id": "hot-1",
       "benchmark": "hot_loop",
       "env": {

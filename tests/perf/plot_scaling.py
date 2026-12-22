@@ -13,9 +13,9 @@ from print_data import fixed_work_point, read_campaign
 
 MODE_LABELS = {
     "memhawk-exact": "MemHawk exact on glibc",
-    "memhawk-exact-jemalloc": "MemHawk exact on jemalloc",
+    "memhawk-exact-tcmalloc": "MemHawk exact on TCMalloc",
     "memhawk-sampled": "MemHawk sampled on glibc",
-    "memhawk-sampled-jemalloc": "MemHawk sampled on jemalloc",
+    "memhawk-sampled-tcmalloc": "MemHawk sampled on TCMalloc",
     "jemalloc-sampled": "jemalloc native sampling",
     "jemalloc-off": "jemalloc unprofiled",
     "tcmalloc": "gperftools TCMalloc profiling",

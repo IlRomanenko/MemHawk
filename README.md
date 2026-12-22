@@ -34,19 +34,19 @@ MemHawk traces all memory allocations and summarizes them by stack traces. It he
 
 Median workload times are from one `ReleaseWithTests` campaign on an Intel Core i7-1165G7 with the CPU governor and energy-performance preference both set to `performance`. Each mixed case performed 4,915,200 allocations and frees and requested 58,442,433,600 bytes. Each mode and worker count had 20 measured runs after three warmups. Capture time includes launch through process exit and is reported separately. [Campaign settings and results](tests/perf/results.md#performance-governor-campaign) · [Capture sizes and file counts](tests/perf/results.md#capture-output)
 
-| Profiler mode | 1 thread ms | 2 threads ms | 3 threads ms | 4 threads ms | 5 threads ms | 6 threads ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| glibc | 350.124 | 190.683 | 138.422 | 103.817 | 116.064 | 100.174 |
-| MemHawk exact on glibc | 877.978 | 466.721 | 337.458 | 259.561 | 281.217 | 250.076 |
-| MemHawk exact on jemalloc | 999.600 | 522.094 | 376.768 | 287.682 | 321.579 | 278.339 |
-| MemHawk sampled on glibc | 413.828 | 221.623 | 161.690 | 120.414 | 134.048 | 115.390 |
-| MemHawk sampled on jemalloc | 524.436 | 278.612 | 198.855 | 147.339 | 172.542 | 156.071 |
-| jemalloc native sampling | 565.102 | 302.453 | 218.797 | 164.460 | 198.962 | 179.480 |
-| jemalloc profiling off | 386.547 | 210.532 | 152.137 | 114.818 | 140.528 | 123.783 |
-| gperftools TCMalloc heap profiling | 1341.594 | 1924.308 | 2352.509 | 2495.209 | 2526.051 | 2560.927 |
-| gperftools TCMalloc profiling off | 87.690 | 47.955 | 34.730 | 26.694 | 31.895 | 27.240 |
-| Bytehound | 2361.948 | 1495.573 | 1330.822 | 1522.655 | 1633.217 | 1557.692 |
-| Heaptrack | 1171.645 | 1253.458 | 1296.818 | 1313.638 | 1355.006 | 1362.804 |
+| Profiler mode | 1 thread ms | 2 threads ms | 3 threads ms | 4 threads ms |
+| --- | ---: | ---: | ---: | ---: |
+| glibc | 357.349 | 191.791 | 139.430 | 104.935 |
+| MemHawk exact on glibc | 883.721 | 472.390 | 333.836 | 261.428 |
+| MemHawk exact on TCMalloc | 561.592 | 318.936 | 230.822 | 185.397 |
+| MemHawk sampled on glibc | 424.286 | 223.726 | 163.806 | 130.994 |
+| MemHawk sampled on TCMalloc | 141.589 | 79.852 | 57.739 | 53.410 |
+| jemalloc native sampling | 555.890 | 297.394 | 212.129 | 164.355 |
+| jemalloc profiling off | 383.694 | 207.981 | 148.044 | 121.710 |
+| gperftools TCMalloc heap profiling | 1366.702 | 1925.545 | 2347.076 | 2500.128 |
+| gperftools TCMalloc profiling off | 88.305 | 48.040 | 34.685 | 26.563 |
+| Bytehound | 2249.143 | 1401.795 | 1232.603 | 1458.902 |
+| Heaptrack | 1116.789 | 1225.812 | 1278.932 | 1294.898 |
 
 ![Fixed-work profiler speedup relative to one worker](docs/benchmarks/perf-performance-governor-scaling.svg)
 
@@ -54,7 +54,7 @@ Each curve uses its own one-worker time.
 
 ![Median workload time relative to unprofiled glibc at the same worker count](docs/benchmarks/perf-performance-governor-relative-to-glibc.svg)
 
-The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on jemalloc, MemHawk sampling had a shorter workload time than native jemalloc sampling (147.339 vs 164.460 ms) and a shorter capture time (158.681 vs 167.320 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
+The second chart divides each mode's median by unprofiled glibc's median at the same worker count. A value of 1× matches glibc. The MemHawk modes on TCMalloc are divided by glibc as well; TCMalloc with profiling off takes about a quarter of glibc's time and is the lowest curve. Both sampled profilers used a configured 512 KiB mean interval and a 32-frame cap. At four workers on TCMalloc, exact MemHawk had a shorter workload time than gperftools TCMalloc heap profiling on the same allocator, which records every allocation as well (185.397 vs 2500.128 ms), and a shorter capture time (198.950 vs 2504.848 ms). [Run settings and reproduction commands](tests/perf/README.md#run-a-campaign)
 
 ## How it works
 
